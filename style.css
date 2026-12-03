@@ -748,3 +748,33 @@ body.app-mode .wrap {
 body.big #sheet .addr {
   font-size: 23px;
 }
+
+.toast.act {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tact {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+  border-radius: 8px;
+  padding: 4px 10px;
+  min-height: 30px;
+  font-weight: 700;
+}
+.notebox {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  margin-top: 8px;
+  resize: vertical;
+}
+.notewrap {
+  margin-top: 8px;
+}

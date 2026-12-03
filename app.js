@@ -38,9 +38,22 @@
   function toast(t) {
     const e = $("#toast");
     e.textContent = t;
+    e.classList.remove("act");
     e.classList.add("on");
     clearTimeout(toast.t);
     toast.t = setTimeout(() => e.classList.remove("on"), 2400);
+  }
+  function toastAct(text, label, fn) {
+    const e = $("#toast");
+    e.innerHTML =
+      esc(text) + ' <button class="tact">' + esc(label) + "</button>";
+    e.classList.add("on", "act");
+    clearTimeout(toast.t);
+    e.querySelector("button").onclick = () => {
+      e.classList.remove("on", "act");
+      fn();
+    };
+    toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const store = {
@@ -79,6 +92,10 @@
       ? Math.floor(min / 60) + "h" + pad(min % 60)
       : min + " min";
   };
+  const clock = (ms) => {
+    const d = new Date(ms);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  };
   const nowSec = () => {
     const d = new Date();
     return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
@@ -99,6 +116,7 @@
     store.get("rota:cfg") || {},
   );
   const saveCfg = () => store.set("rota:cfg", cfg);
+  let notes = store.get("rota:notes") || {}; // anotações por endereço (valem para todos os dias)
   let prefs = store.get("rota:prefs") || {}; // "paradaA>paradaB": quantas vezes você ajustou assim
   const PREF_BONUS = 150; // segundos "descontados" de um trecho que você já escolheu antes
   const REASONS = [
@@ -138,6 +156,8 @@
       cons: S.cons,
       start: S.start,
       lastDone: S.lastDone,
+      failNote: S.failNote,
+      where: S.where,
     });
   }
 
@@ -813,10 +833,13 @@
       order: [],
       done: {},
       fail: {},
+      failNote: {},
+      where: {},
       times: {},
       cons: {},
       start: null,
       lastDone: null,
+      noteFor: null,
       skipped: parsed.skipped,
       total: parsed.total,
       failFor: null,
@@ -838,6 +861,8 @@
       S.order = sv.order;
       S.done = sv.done || {};
       S.fail = sv.fail || {};
+      S.failNote = sv.failNote || {};
+      S.where = sv.where || {};
       S.times = sv.times || {};
       S.cons = sv.cons || {};
       S.start = sv.start || cen;
@@ -1135,6 +1160,14 @@
       `<p class="hint" style="margin:0 0 8px">~${st.km.toFixed(1)} km · ${fmtDur(st.sec / 60)} de deslocamento restantes ${S.roads ? "(pelas ruas)" : "(estimativa em linha reta)"}.</p>`;
     S._st = st;
   }
+  function failBox(id) {
+    return `<div class="failbox"><input class="note posin" style="width:100%;margin-top:8px" maxlength="140" placeholder="Observação (opcional)">
+    <div class="chips">${REASONS.map((r) => `<button data-act="fail" data-id="${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div></div>`;
+  }
+  function noteBox(id) {
+    return `<div class="notewrap"><textarea class="notebox" rows="2" maxlength="200" placeholder="Ex.: portão azul, interfone não funciona, entregar na portaria">${esc(notes[id] || "")}</textarea>
+    <div class="acts"><button data-act="savenote" data-id="${esc(id)}">Salvar anotação</button></div></div>`;
+  }
   function renderNow() {
     const pen = pending(),
       el = $("#now");
@@ -1156,6 +1189,7 @@
     <div class="addr">${esc(s.street)}${badges(id)}</div>
     <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}${s.n > 1 ? ` · <b>${s.n} pacotes</b>` : " · 1 pacote"}</div>
     ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
+    ${notes[id] ? `<div class="obs" style="font-weight:600">📝 ${esc(notes[id])}</div>` : ""}
     ${fl.length ? `<div class="flag">⚠ ${esc(fl[0])}</div>` : ""}
     <div class="bigrow">
       <a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar (${navName()})</a>
@@ -1163,10 +1197,13 @@
     </div>
     <div class="acts">
       <button data-act="failmenu" data-id="${esc(id)}">Não entreguei</button>
+      ${pen.length > 1 ? `<button data-act="skip" data-id="${esc(id)}">Pular</button>` : ""}
+      <button data-act="notesheet" data-id="${esc(id)}">Anotar</button>
       ${contactBtns(s)}
       ${cfg.nav === "maps" && pen.length > 1 ? `<a class="btn" href="${multiMapsUrl(pen)}" target="_blank" rel="noopener">Próximas ${Math.min(9, pen.length)} no Maps</a>` : ""}
     </div>
-    ${S.failFor === id ? `<div class="chips">${REASONS.map((r) => `<button data-act="fail" data-id="${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
+    ${S.failFor === id ? failBox(id) : ""}
+    ${S.noteFor === id ? noteBox(id) : ""}
     ${next.length ? `<div class="next"><b>Depois:</b>${next.map((n) => `<div>${S.order.indexOf(n) + 1}. ${esc(S.stops[n].street)} <span class="meta">· ${esc(S.stops[n].bairro)}</span></div>`).join("")}</div>` : ""}`;
   }
   function conBlock(id) {
@@ -1191,6 +1228,8 @@
       <div class="addr">${esc(s.street)}${s.n > 1 ? `<span class="pk">${s.n} pacotes</span>` : ""}${badges(id)}</div>
       <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}${f ? " · <b>" + esc(f) + "</b>" : ""}</div>
       ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
+      ${notes[id] ? `<div class="obs" style="font-weight:600">📝 ${esc(notes[id])}</div>` : ""}
+      ${f && S.failNote[id] ? `<div class="obs">Obs.: ${esc(S.failNote[id])}</div>` : ""}
       ${fin ? "" : fl.map((m) => `<div class="flag">⚠ ${esc(m)}</div>`).join("")}
       <div class="acts">
         <a class="btn" href="${navUrl(s)}" target="_blank" rel="noopener">${navName()}</a>
@@ -1202,7 +1241,7 @@
                 <button data-act="up" data-id="${esc(id)}" ${pi === 0 ? "disabled" : ""} aria-label="Subir">↑</button><button data-act="down" data-id="${esc(id)}" ${pi === pen.length - 1 ? "disabled" : ""} aria-label="Descer">↓</button>`
         }
       </div>
-      ${S.failFor === id && !fin ? `<div class="chips">${REASONS.map((r) => `<button data-act="fail" data-id="${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
+      ${S.failFor === id && !fin ? failBox(id) : ""}
       ${s.phone ? `<div class="acts">${contactBtns(s)}</div>` : ""}
       <details><summary>Códigos (${s.tns.length})</summary><div class="tn">${s.tns.map(esc).join("<br>")}</div></details>
       ${
@@ -1213,6 +1252,7 @@
           <input type="number" class="posin" min="1" max="${S.order.length}" inputmode="numeric" placeholder="nº"><button data-act="goto" data-id="${esc(id)}">Mover para o nº</button></div>
         ${fi ? `<div class="obs">${esc(S.fitInfo.text)}${S.fitInfo.pos !== null ? ` <button data-act="apply" data-id="${esc(id)}">Aplicar</button>` : ""}</div>` : ""}
         ${conBlock(id)}
+        ${noteBox(id)}
       </details>`
       }
     </div></div>`;
@@ -1270,6 +1310,21 @@
       mins = (last - first) / 60000;
     }
     const hist = store.get("rota:hist") || [];
+    const badList = badIds
+      .map((i) => ({
+        id: i,
+        num: S.order.indexOf(i) + 1,
+        street: S.stops[i].street,
+        bairro: S.stops[i].bairro,
+        n: S.stops[i].n,
+        tns: S.stops[i].tns,
+        reason: S.fail[i],
+        note: S.failNote[i] || "",
+        where: S.where[i] || null,
+        t: S.times[i] || 0,
+        phone: S.stops[i].phone,
+      }))
+      .sort((a, b) => a.t - b.t);
     return {
       okPk: pk(okIds),
       okStops: okIds.length,
@@ -1279,7 +1334,17 @@
       first,
       last,
       hist,
+      badList,
     };
+  }
+  function failText(d) {
+    if (!d.badList.length) return "Nenhuma entrega falhou.";
+    return d.badList
+      .map(
+        (f) =>
+          `• ${f.street} (${f.bairro}) — ${f.reason}${f.t ? ", " + clock(f.t) : ""}${f.n > 1 ? " — " + f.n + " pacotes" : ""}${f.note ? "\n  Obs.: " + f.note : ""}${f.where ? "\n  Onde marquei: https://maps.google.com/?q=" + f.where.lat + "," + f.where.lon : ""}${f.tns.length ? "\n  Códigos: " + f.tns.join(", ") : ""}`,
+      )
+      .join("\n");
   }
   function reportText() {
     const d = dayStats(),
@@ -1293,7 +1358,49 @@
       if (d.mins >= 10)
         t += ` · ${(d.okStops / (d.mins / 60)).toFixed(1)} paradas/hora`;
     }
+    if (d.badList.length) t += "\n\nNão entregues:\n" + failText(d);
     return t;
+  }
+  function downloadDay() {
+    if (typeof XLSX === "undefined") {
+      toast("A biblioteca de planilha não carregou.");
+      return;
+    }
+    const rows = [];
+    S.order.forEach((id, idx) => {
+      const s = S.stops[id],
+        st = S.done[id] ? "Entregue" : S.fail[id] ? "Não entregue" : "Pendente",
+        w = S.where[id];
+      const tns = s.tns.length ? s.tns : [""];
+      tns.forEach((tn) =>
+        rows.push({
+          Ordem: idx + 1,
+          Código: tn,
+          Endereço: s.street,
+          Bairro: s.bairro,
+          Status: st,
+          Motivo: S.fail[id] || "",
+          Observação: S.failNote[id] || "",
+          "Anotação do endereço": notes[id] || "",
+          Hora: S.times[id] ? clock(S.times[id]) : "",
+          "Latitude (GPS ao marcar)": w ? w.lat : "",
+          "Longitude (GPS ao marcar)": w ? w.lon : "",
+          "Latitude do endereço": +s.lat.toFixed(6),
+          "Longitude do endereço": +s.lon.toFixed(6),
+        }),
+      );
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Rota");
+    const d = new Date(),
+      name = `rota-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xlsx`;
+    try {
+      XLSX.writeFile(wb, name);
+      toast("Planilha baixada: " + name);
+    } catch (e) {
+      console.error(e);
+      toast("Não consegui baixar neste navegador.");
+    }
   }
   function renderReport() {
     const d = dayStats(),
@@ -1304,7 +1411,8 @@
     <p><b>${d.okPk}</b> pacotes entregues em <b>${d.okStops}</b> paradas${d.badPk ? ` · <b>${d.badPk}</b> não entregues` : ""}</p>
     ${rs.length ? `<p class="meta">${rs.map(([r, n]) => esc(r) + ": " + n).join(" · ")}</p>` : ""}
     ${d.mins != null ? `<p class="meta">Tempo entre a primeira e a última marcação: ${fmtDur(d.mins)}${d.mins >= 10 ? ` · ${(d.okStops / (d.mins / 60)).toFixed(1)} paradas/hora` : ""}</p>` : '<p class="meta">Marque as entregas para ver tempo e ritmo.</p>'}
-    <div class="row" style="margin-top:8px"><button data-act="copyrep">Copiar resumo</button><button data-act="endday">Encerrar dia (guardar no histórico)</button></div>
+    ${d.badList.length ? `<h2 style="margin-top:12px">Não entregues (${d.badList.length})</h2>` + d.badList.map((f) => `<div class="stop failed" style="padding:8px 4px"><div class="num">${f.num}</div><div class="body"><div class="addr">${esc(f.street)}</div><div class="meta">${esc(f.bairro)} · <b>${esc(f.reason)}</b>${f.t ? " · " + clock(f.t) : ""}${f.n > 1 ? " · " + f.n + " pacotes" : ""}</div>${f.note ? `<div class="obs">Obs.: ${esc(f.note)}</div>` : ""}${f.tns.length ? `<div class="tn">${f.tns.map(esc).join("<br>")}</div>` : ""}<div class="acts"><button data-act="retry" data-id="${esc(f.id)}">Tentar de novo</button>${f.where ? `<a class="btn" href="https://maps.google.com/?q=${f.where.lat},${f.where.lon}" target="_blank" rel="noopener">Onde marquei</a>` : ""}</div></div></div>`).join("") : ""}
+    <div class="row" style="margin-top:8px"><button data-act="copyrep">Copiar resumo</button>${d.badList.length ? '<button data-act="copyfail">Copiar só os não entregues</button>' : ""}<button data-act="dlday">Baixar planilha do dia (.xlsx)</button><button data-act="endday">Encerrar dia (guardar no histórico)</button></div>
     ${
       d.hist.length
         ? `<table><tr><th>Dia</th><th>Entregues</th><th>Não entreg.</th><th>Tempo</th></tr>${d.hist
@@ -1352,23 +1460,35 @@
     map.setView([st.lat, st.lon], 17);
     if (markers[id]) setTimeout(() => markers[id].openPopup(), 200);
   }
+  function whereNow() {
+    return S.me && Date.now() - S.me.t < 300000
+      ? { lat: +S.me.lat.toFixed(6), lon: +S.me.lon.toFixed(6) }
+      : null;
+  }
   function markDone(id) {
     S.done[id] = true;
     delete S.fail[id];
+    delete S.failNote[id];
     S.times[id] = Date.now();
+    S.where[id] = whereNow();
     S.lastDone = id;
     S.failFor = null;
   }
-  function markFail(id, reason) {
+  function markFail(id, reason, note) {
     S.fail[id] = reason;
+    if (note) S.failNote[id] = note;
+    else delete S.failNote[id];
     delete S.done[id];
     S.times[id] = Date.now();
+    S.where[id] = whereNow();
     S.lastDone = id;
     S.failFor = null;
   }
   function undo(id) {
     delete S.done[id];
     delete S.fail[id];
+    delete S.failNote[id];
+    delete S.where[id];
     delete S.times[id];
     if (S.lastDone === id) S.lastDone = null;
   }
@@ -1483,9 +1603,21 @@
   }
   function act(a, id, el) {
     if (a === "done") {
-      if (S.done[id]) undo(id);
-      else markDone(id);
-      afterMark();
+      if (S.done[id]) {
+        undo(id);
+        afterMark();
+      } else {
+        const prev = S.lastDone;
+        markDone(id);
+        afterMark();
+        toastAct("Entregue.", "Desfazer", () => {
+          undo(id);
+          S.lastDone = prev;
+          save();
+          render();
+          fitFocus();
+        });
+      }
     } else if (a === "retry") {
       undo(id);
       save();
@@ -1494,9 +1626,40 @@
       S.failFor = S.failFor === id ? null : id;
       render();
     } else if (a === "fail") {
-      markFail(id, el.dataset.reason);
+      const box = el.closest(".failbox"),
+        note = box ? box.querySelector(".note").value.trim() : "";
+      const prev = S.lastDone;
+      markFail(id, el.dataset.reason, note);
       afterMark();
-    } else if (a === "up") move(id, -1);
+      toastAct("Falha registrada.", "Desfazer", () => {
+        undo(id);
+        S.lastDone = prev;
+        save();
+        render();
+        fitFocus();
+      });
+    } else if (a === "skip") {
+      const rest = pending().filter((x) => x !== id);
+      S.order = doneList().concat(rest, [id]);
+      S.fitInfo = null;
+      save();
+      render();
+      fitFocus();
+      toast("Pulei para o fim da fila.");
+    } else if (a === "notesheet") {
+      S.noteFor = S.noteFor === id ? null : id;
+      render();
+    } else if (a === "savenote") {
+      const box = el.closest(".notewrap"),
+        v = box.querySelector("textarea").value.trim();
+      if (v) notes[id] = v;
+      else delete notes[id];
+      store.set("rota:notes", notes);
+      S.noteFor = null;
+      render();
+      toast(v ? "Anotação salva para este endereço." : "Anotação apagada.");
+    } else if (a === "dlday") downloadDay();
+    else if (a === "up") move(id, -1);
     else if (a === "down") move(id, 1);
     else if (a === "fit") showFit(id);
     else if (
@@ -1533,6 +1696,20 @@
       try {
         navigator.clipboard.writeText(t).then(
           () => toast("Resumo copiado."),
+          () => toast("Não consegui copiar neste navegador."),
+        );
+      } catch (e) {
+        toast("Não consegui copiar neste navegador.");
+      }
+    } else if (a === "copyfail") {
+      const t =
+        "Não entregues — " +
+        new Date().toLocaleDateString("pt-BR") +
+        "\n" +
+        failText(dayStats());
+      try {
+        navigator.clipboard.writeText(t).then(
+          () => toast("Lista copiada."),
           () => toast("Não consegui copiar neste navegador."),
         );
       } catch (e) {

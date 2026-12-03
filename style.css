@@ -641,12 +641,7 @@ body.app-mode .wrap {
   font-size: 20px;
   line-height: 1.2;
 }
-#sheet .obs {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+
 #sheet .bigrow {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -777,4 +772,110 @@ body.big #sheet .addr {
 }
 .notewrap {
   margin-top: 8px;
+}
+
+.filebar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.filebar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.badge.bag {
+  background: #e7f0ff;
+  color: #1f6feb;
+}
+.bagl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.bagl select {
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.bagc summary {
+  cursor: pointer;
+  list-style: none;
+}
+.bagc summary::-webkit-details-marker {
+  display: none;
+}
+.bagline {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.bagline:first-of-type {
+  margin-top: 8px;
+}
+
+/* v4 */
+.obs.house {
+  background: rgba(255, 200, 0, 0.18);
+  border-left: 4px solid #e0a800;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.confbox {
+  margin-top: 10px;
+  padding: 10px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+}
+.tnlist {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 8px 0;
+}
+.tnlist label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  min-height: 34px;
+}
+.tnlist input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.tnlist b {
+  font-size: 16px;
+  letter-spacing: 0.5px;
+}
+.lastbar {
+  margin-top: 10px;
+  font-size: 13px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+.lastbar button {
+  min-height: 36px;
+  flex: none;
 }

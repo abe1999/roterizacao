@@ -96,14 +96,20 @@
       <div id="panel" class="hidden">
         <div class="ptabs">
           <button data-tab="list" class="on">Paradas</button>
+          <button data-tab="bag">Sacas</button>
           <button data-tab="rep">Resumo</button>
           <button data-tab="set">Ajustes</button>
           <button id="btnClose" class="close" aria-label="Fechar">✕</button>
         </div>
         <div id="tab-list">
+          <div class="filebar">
+            <span id="fileName"></span
+            ><button id="btnNew2">Trocar planilha</button>
+          </div>
           <div id="warnbox"></div>
           <div class="card" id="listCard"><div id="list"></div></div>
         </div>
+        <div id="tab-bag" class="hidden"><div id="bags"></div></div>
         <div id="tab-rep" class="hidden"><div id="report"></div></div>
         <div id="tab-set" class="hidden">
           <div class="card set">
@@ -169,6 +175,7 @@
             <h2>Ferramentas</h2>
             <div class="row">
               <button id="btnCopy">Copiar ordem</button>
+              <button id="btnDlRoute">Baixar rota (.xlsx)</button>
               <button id="btnOpt">Refazer do zero</button>
               <button id="btnForget">Esquecer ajustes aprendidos</button>
               <button id="btnNew">Novo arquivo</button>

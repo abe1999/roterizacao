@@ -146,8 +146,82 @@
       ? S.lastDone
       : "S";
   }
+  const todayKey = () => new Date().toLocaleDateString("en-CA");
+  const dmy = (k) => {
+    const m = /(\d+)-(\d+)-(\d+)/.exec(k || "");
+    return m ? m[3] + "/" + m[2] : "";
+  };
+  function ledgerUpdate() {
+    const L = getL(),
+      t = todayKey(),
+      cut = new Date(Date.now() - 21 * 864e5).toLocaleDateString("en-CA");
+    Object.keys(L).forEach((k) => {
+      if (L[k].d < cut) delete L[k];
+    });
+    S.ids.forEach((id) => {
+      const st = S.stops[id],
+        s = S.done[id] ? "ok" : S.fail[id] ? "fail" : "pend";
+      st.tns.forEach((tn) => {
+        const o = L[tn],
+          e = { d: t, s, a: st.street, b: st.bairro };
+        if (S.fail[id]) {
+          e.r = S.fail[id];
+          if (S.failNote[id]) e.n = S.failNote[id];
+        }
+        if (o) {
+          if (o.d === t && o.p) e.p = o.p;
+          else if (o.d !== t && o.s !== "ok")
+            e.p = { d: o.d, s: o.s, r: o.r || "" };
+        }
+        L[tn] = e;
+      });
+    });
+    S._L = L;
+    store.set("rota:ledger", L);
+    const d = dayStats(),
+      h = store.get("rota:hist") || [],
+      date = new Date().toLocaleDateString("pt-BR");
+    if (d.okPk || d.badPk) {
+      const rec = {
+          date,
+          ok: d.okPk,
+          fail: d.badPk,
+          min: d.mins != null ? Math.round(d.mins) : null,
+        },
+        i = h.findIndex((x) => x.date === date);
+      if (i >= 0) h[i] = rec;
+      else h.push(rec);
+      store.set("rota:hist", h.slice(-30));
+    }
+  }
+  function getL() {
+    return S._L || (S._L = store.get("rota:ledger") || {});
+  }
+  function prevInfo(id) {
+    const L = getL(),
+      st = S.stops[id];
+    let p = null;
+    st.tns.forEach((tn) => {
+      if (L[tn] && L[tn].p && !p) p = L[tn].p;
+    });
+    return p;
+  }
+  function missingPrev() {
+    const L = getL(),
+      t = todayKey(),
+      have = new Set();
+    S.ids.forEach((id) => S.stops[id].tns.forEach((x) => have.add(x)));
+    return Object.entries(L)
+      .filter(([tn, e]) => e.d < t && e.s !== "ok" && !have.has(tn))
+      .map(([tn, e]) => ({ tn, ...e }));
+  }
   function save() {
     if (!S) return;
+    try {
+      ledgerUpdate();
+    } catch (e) {
+      console.error(e);
+    }
     store.set("rota:" + S.sig, {
       order: S.order,
       done: S.done,
@@ -158,6 +232,8 @@
       lastDone: S.lastDone,
       failNote: S.failNote,
       where: S.where,
+      bagOf: S.bagOf,
+      bagCfg: S.bagCfg,
     });
   }
 
@@ -902,6 +978,8 @@
       fail: {},
       failNote: {},
       where: {},
+      bagOf: {},
+      bagCfg: { mode: "rota", n: 4 },
       times: {},
       cons: {},
       start: null,
@@ -930,6 +1008,8 @@
       S.fail = sv.fail || {};
       S.failNote = sv.failNote || {};
       S.where = sv.where || {};
+      S.bagOf = sv.bagOf || {};
+      S.bagCfg = sv.bagCfg || { mode: "rota", n: 4 };
       S.times = sv.times || {};
       S.cons = sv.cons || {};
       S.start = sv.start || cen;
@@ -1179,9 +1259,16 @@
     return `<a class="btn" href="tel:+${s.phone}">Ligar ${esc(fmtPhone(s.phone))}</a><a class="btn" href="https://wa.me/${s.phone}" target="_blank" rel="noopener">WhatsApp</a>`;
   }
   function badges(id) {
-    const c = S.cons[id];
-    if (!c) return "";
     let h = "";
+    if (!isFin(id)) {
+      const pv = prevInfo(id);
+      if (pv)
+        h += `<span class="badge win">Voltou: ${esc(dmy(pv.d))} ${pv.s === "fail" ? esc(pv.r || "não entregue") : "não marcada"}</span>`;
+    }
+    if (S.bagOf && S.bagOf[id] !== undefined)
+      h += `<span class="badge bag">Saca ${esc(S.bagOf[id])}</span>`;
+    const c = S.cons[id];
+    if (!c) return h;
     if (c.urgent) h += '<span class="badge urg">URGENTE</span>';
     if (c.after != null || c.before != null)
       h += `<span class="badge win">${c.after != null ? "a partir de " + hhmm(c.after) : ""}${c.after != null && c.before != null ? " · " : ""}${c.before != null ? "até " + hhmm(c.before) : ""}</span>`;
@@ -1189,6 +1276,82 @@
   }
 
   /* ---------- desenho da tela ---------- */
+  function paceCalc() {
+    const ids = S.ids
+      .filter((i) => S.times[i])
+      .sort((a, b) => S.times[a] - S.times[b]);
+    const svc = Math.max(0, cfg.svc) * 60;
+    let sumA = 0,
+      sumM = 0,
+      pairs = 0,
+      pause = 0,
+      over = 0;
+    const legs = [];
+    for (let k = 1; k < ids.length; k++) {
+      const a = ids[k - 1],
+        b = ids[k],
+        A = (S.times[b] - S.times[a]) / 1000;
+      if (A < 45) continue;
+      const M = edge(a, b, "dur") + svc;
+      if (A - M > 1500) {
+        pause += A - M;
+        continue;
+      }
+      sumA += A;
+      sumM += M;
+      pairs++;
+      legs.push({ id: b, d: A - M, A, M });
+    }
+    const r =
+      pairs >= 3 ? Math.max(0.6, Math.min(3, (sumA + 300) / (sumM + 300))) : 1;
+    return {
+      pairs,
+      r,
+      delay: sumA - sumM,
+      pause,
+      sumA,
+      sumM,
+      worst: legs
+        .filter((l) => l.d > 120)
+        .sort((x, y) => y.d - x.d)
+        .slice(0, 3),
+    };
+  }
+  function updEta() {
+    if (!S || !S._st) return;
+    const pen = pending(),
+      st = S._st;
+    if (!pen.length) {
+      $("#tbEta").textContent = "—";
+      return;
+    }
+    const pc = paceCalc(),
+      svc = Math.max(0, cfg.svc) * 60 * pen.length;
+    const sec =
+      (st.sec + svc + (cfg.loop ? edge(pen[pen.length - 1], "S", "dur") : 0)) *
+      pc.r;
+    $("#tbEta").textContent = hhmm(nowSec() + sec);
+    const lb = $("#tbEta").nextElementSibling,
+      dm = Math.round(pc.delay / 60);
+    if (lb)
+      lb.textContent =
+        pc.pairs >= 3
+          ? Math.abs(dm) < 3
+            ? "fim previsto · no ritmo"
+            : `fim previsto · ${dm > 0 ? dm + " min atrás" : -dm + " min adiantado"}`
+          : "fim previsto";
+    S._pace = pc;
+  }
+  setInterval(() => {
+    try {
+      if (S && !document.hidden) updEta();
+    } catch (e) {}
+  }, 30000);
+  document.addEventListener("visibilitychange", () => {
+    try {
+      if (S && !document.hidden) updEta();
+    } catch (e) {}
+  });
   function renderStats() {
     const pen = pending(),
       fin = doneList();
@@ -1200,20 +1363,12 @@
     );
     const pk = S.ids.reduce((a, i) => a + S.stops[i].n, 0);
     const svc = Math.max(0, cfg.svc) * 60 * pen.length;
-    const eta = pen.length
-      ? hhmm(
-          nowSec() +
-            st.sec +
-            svc +
-            (cfg.loop ? edge(pen[pen.length - 1], "S", "dur") : 0),
-        )
-      : null;
+    $("#fileName").textContent = S.name || "";
     $("#tbDone").textContent = okPk;
     $("#tbDoneLbl").textContent = failPk
       ? `entregues · ${failPk} falha${failPk > 1 ? "s" : ""}`
       : "entregues";
     $("#tbLeft").textContent = pk - okPk - failPk;
-    $("#tbEta").textContent = eta || "—";
     $("#prog").style.width = (100 * fin.length) / S.order.length + "%";
     $("#netflag").classList.toggle("hidden", S.roads || S.busy);
     const nFlags = Object.keys(S.flags || {}).filter((id) => !isFin(id)).length;
@@ -1221,11 +1376,24 @@
       (S.skipped
         ? `<div class="warn">${S.skipped} pacote(s) sem coordenada válida foram ignorados.</div>`
         : "") +
+      (() => {
+        const n = S.ids.filter((id) => !isFin(id) && prevInfo(id)).length,
+          m = missingPrev().length;
+        return (
+          (n
+            ? `<div class="warn">${n} parada(s) de dias anteriores que não foram entregues voltaram nesta planilha (selo "Voltou").</div>`
+            : "") +
+          (m
+            ? `<div class="warn">${m} pacote(s) não entregues em dias anteriores NÃO estão nesta planilha. Veja em Resumo.</div>`
+            : "")
+        );
+      })() +
       (nFlags
         ? `<div class="warn">${nFlags} parada(s) com endereço suspeito (marcadas com ⚠ abaixo).</div>`
         : "") +
       `<p class="hint" style="margin:0 0 8px">~${st.km.toFixed(1)} km · ${fmtDur(st.sec / 60)} de deslocamento restantes ${S.roads ? "(pelas ruas)" : "(estimativa em linha reta)"}.</p>`;
     S._st = st;
+    updEta();
   }
   function failBox(id) {
     return `<div class="failbox"><input class="note posin" style="width:100%;margin-top:8px" maxlength="140" placeholder="Observação (opcional)">
@@ -1235,13 +1403,47 @@
     return `<div class="notewrap"><textarea class="notebox" rows="2" maxlength="200" placeholder="Ex.: portão azul, interfone não funciona, entregar na portaria">${esc(notes[id] || "")}</textarea>
     <div class="acts"><button data-act="savenote" data-id="${esc(id)}">Salvar anotação</button></div></div>`;
   }
+  function houseBox(id) {
+    const s = S.stops[id];
+    return s.obs.length
+      ? `<div class="obs house">🏠 ${s.obs.map(esc).join(" | ")}</div>`
+      : "";
+  }
+  function mates(id) {
+    const nm = (x) => norm(S.stops[x].street.replace(/,\s*[^,]*$/, ""));
+    const me = nm(id);
+    if (!me) return "";
+    const l = S.ids
+      .filter((x) => x !== id && nm(x) === me && houseNumber(x))
+      .sort((a, b) => +houseNumber(a) - +houseNumber(b));
+    if (!l.length) return "";
+    return `<div class="meta">Mesma rua: ${l
+      .slice(0, 6)
+      .map(
+        (x) =>
+          `<b>${esc(houseNumber(x))}</b> (parada ${S.order.indexOf(x) + 1}${isFin(x) ? ", já marcada" : ""})`,
+      )
+      .join(" · ")}</div>`;
+  }
+  function confBox(id) {
+    const s = S.stops[id];
+    return `<div class="confbox"><b>Você entregou os ${s.n} pacotes?</b><div class="meta">Desmarque os que ficaram sem entregar.</div>
+    <div class="tnlist">${s.tns.map((t) => `<label><input type="checkbox" checked value="${esc(t)}"> <span>${esc(t.slice(0, -4))}<b>${esc(t.slice(-4))}</b></span></label>`).join("")}</div>
+    <div class="acts"><button class="ok" data-act="confirm" data-id="${esc(id)}">Confirmar</button><button data-act="cancelconf" data-id="${esc(id)}">Cancelar</button></div></div>`;
+  }
+  function lastBar() {
+    const id = S.lastDone;
+    if (!id || !S.stops[id] || !isFin(id)) return "";
+    return `<div class="lastbar">Última: ${S.done[id] ? "entregue" : "<b>não entregue</b>"} · ${esc(S.stops[id].street)} <button data-act="undo" data-id="${esc(id)}">Desfazer</button></div>`;
+  }
   function renderNow() {
     const pen = pending(),
       el = $("#now");
     if (!pen.length) {
       el.innerHTML =
-        '<div class="addr">Rota concluída</div><p class="meta">Todas as paradas foram marcadas. Veja o resumo em "Todas as paradas" → Resumo.</p>';
+        '<div class="addr">Rota concluída</div><p class="meta">Todas as paradas foram marcadas. Veja o resumo em "Todas as paradas" → Resumo.</p><div class="acts"><button data-act="newfile">Escolher outra planilha</button></div>';
       $("#btnRe").classList.add("hidden");
+      el.insertAdjacentHTML("beforeend", lastBar());
       return;
     }
     $("#btnRe").classList.remove("hidden");
@@ -1255,8 +1457,9 @@
     <div class="nowhead"><span><b>Parada ${num}</b> de ${S.order.length}</span><span class="meta">${pen.length} restam · ~${st.km.toFixed(1)} km · ${fmtDur(st.sec / 60)}</span></div>
     <div class="addr">${esc(s.street)}${badges(id)}</div>
     <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}${s.n > 1 ? ` · <b>${s.n} pacotes</b>` : " · 1 pacote"}</div>
-    ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
+    ${houseBox(id)}
     ${notes[id] ? `<div class="obs" style="font-weight:600">📝 ${esc(notes[id])}</div>` : ""}
+    ${mates(id)}
     ${fl.length ? `<div class="flag">⚠ ${esc(fl[0])}</div>` : ""}
     <div class="bigrow">
       <a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar (${navName()})</a>
@@ -1269,9 +1472,10 @@
       ${contactBtns(s)}
       ${cfg.nav === "maps" && pen.length > 1 ? `<a class="btn" href="${multiMapsUrl(pen)}" target="_blank" rel="noopener">Próximas ${Math.min(9, pen.length)} no Maps</a>` : ""}
     </div>
+    ${S.confirmFor === id ? confBox(id) : ""}
     ${S.failFor === id ? failBox(id) : ""}
     ${S.noteFor === id ? noteBox(id) : ""}
-    ${next.length ? `<div class="next"><b>Depois:</b>${next.map((n) => `<div>${S.order.indexOf(n) + 1}. ${esc(S.stops[n].street)} <span class="meta">· ${esc(S.stops[n].bairro)}</span></div>`).join("")}</div>` : ""}`;
+    ${next.length ? `<div class="next"><b>Depois:</b>${next.map((n) => `<div>${S.order.indexOf(n) + 1}. ${esc(S.stops[n].street)} <span class="meta">· ${esc(S.stops[n].bairro)}</span></div>`).join("")}</div>` : ""}${lastBar()}`;
   }
   function conBlock(id) {
     const c = S.cons[id] || {};
@@ -1294,7 +1498,7 @@
     <div class="body">
       <div class="addr">${esc(s.street)}${s.n > 1 ? `<span class="pk">${s.n} pacotes</span>` : ""}${badges(id)}</div>
       <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}${f ? " · <b>" + esc(f) + "</b>" : ""}</div>
-      ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
+      ${houseBox(id)}
       ${notes[id] ? `<div class="obs" style="font-weight:600">📝 ${esc(notes[id])}</div>` : ""}
       ${f && S.failNote[id] ? `<div class="obs">Obs.: ${esc(S.failNote[id])}</div>` : ""}
       ${fin ? "" : fl.map((m) => `<div class="flag">⚠ ${esc(m)}</div>`).join("")}
@@ -1302,13 +1506,16 @@
         <a class="btn" href="${navUrl(s)}" target="_blank" rel="noopener">${navName()}</a>
         ${
           fin
-            ? `<button data-act="${d ? "done" : "retry"}" data-id="${esc(id)}">${d ? "Desfazer" : "Tentar de novo"}</button>`
+            ? d
+              ? `<button data-act="undo" data-id="${esc(id)}">Desfazer (voltar p/ pendente)</button><button data-act="failmenu" data-id="${esc(id)}">Marcar não entregue</button>`
+              : `<button class="ok" data-act="markok" data-id="${esc(id)}">Entreguei</button><button data-act="undo" data-id="${esc(id)}">Voltar p/ pendente</button>`
             : `<button class="ok" data-act="done" data-id="${esc(id)}">Entregue</button>
                 <button data-act="failmenu" data-id="${esc(id)}">Não entreguei</button>
                 <button data-act="up" data-id="${esc(id)}" ${pi === 0 ? "disabled" : ""} aria-label="Subir">↑</button><button data-act="down" data-id="${esc(id)}" ${pi === pen.length - 1 ? "disabled" : ""} aria-label="Descer">↓</button>`
         }
       </div>
-      ${S.failFor === id && !fin ? failBox(id) : ""}
+      ${S.confirmFor === id && !fin ? confBox(id) : ""}
+      ${S.failFor === id && (!fin || d) ? failBox(id) : ""}
       ${s.phone ? `<div class="acts">${contactBtns(s)}</div>` : ""}
       <details><summary>Códigos (${s.tns.length})</summary><div class="tn">${s.tns.map(esc).join("<br>")}</div></details>
       ${
@@ -1428,6 +1635,162 @@
     if (d.badList.length) t += "\n\nNão entregues:\n" + failText(d);
     return t;
   }
+  /* ---------- sacas (separação dos pacotes) ---------- */
+  function houseNumber(id) {
+    const m = /,\s*(\d+)/.exec(S.stops[id].street);
+    return m ? m[1] : "";
+  }
+  function genBags() {
+    const c = S.bagCfg,
+      bagOf = {};
+    if (c.mode === "digito") {
+      S.order.forEach((id) => {
+        const n = houseNumber(id);
+        bagOf[id] = n ? n[0] : "?";
+      });
+    } else {
+      const total = S.ids.reduce((a, i) => a + S.stops[i].n, 0),
+        nb = Math.max(1, Math.min(20, Math.round(c.n) || 1)),
+        target = total / nb;
+      let cum = 0;
+      S.order.forEach((id) => {
+        const n = S.stops[id].n;
+        bagOf[id] = Math.min(nb, Math.floor((cum + n / 2) / target) + 1);
+        cum += n;
+      });
+    }
+    S.bagOf = bagOf;
+    save();
+    render();
+  }
+  function bagGroups() {
+    const g = {};
+    S.order.forEach((id, idx) => {
+      const b = S.bagOf[id];
+      if (b === undefined) return;
+      (g[b] = g[b] || { b, items: [], pk: 0 }).items.push({ id, idx });
+      g[b].pk += S.stops[id].n;
+    });
+    return Object.values(g).sort((x, y) =>
+      String(x.b).localeCompare(String(y.b), "pt", { numeric: true }),
+    );
+  }
+  function bagLabel(b) {
+    return S.bagCfg.mode === "digito"
+      ? b === "?"
+        ? "sem número"
+        : "números começando com " + b
+      : "";
+  }
+  function bagText() {
+    const gs = bagGroups();
+    let t = `Separação em sacas — ${new Date().toLocaleDateString("pt-BR")}\n`;
+    gs.forEach((g) => {
+      t += `\nSACA ${g.b}${bagLabel(g.b) ? " (" + bagLabel(g.b) + ")" : ""} — ${g.pk} pacotes, ${g.items.length} paradas\n`;
+      g.items.forEach(({ id, idx }) => {
+        const s = S.stops[id];
+        t += `${idx + 1}. ${s.street} (${s.bairro}) — ${s.n} pacote${s.n > 1 ? "s" : ""}${s.tns.length ? " — " + s.tns.join(", ") : ""}\n`;
+      });
+    });
+    return t;
+  }
+  function routeRows(sortByBag) {
+    const rows = [];
+    S.order.forEach((id, idx) => {
+      const s = S.stops[id];
+      (s.tns.length ? s.tns : [""]).forEach((tn) =>
+        rows.push({
+          Ordem: idx + 1,
+          Saca: S.bagOf[id] !== undefined ? S.bagOf[id] : "",
+          Código: tn,
+          Endereço: s.street,
+          Bairro: s.bairro,
+          "Pacotes na parada": s.n,
+          Detalhes: s.obs.join(" | "),
+          Anotação: notes[id] || "",
+          Latitude: +s.lat.toFixed(6),
+          Longitude: +s.lon.toFixed(6),
+        }),
+      );
+    });
+    if (sortByBag)
+      rows.sort(
+        (a, b) =>
+          String(a.Saca).localeCompare(String(b.Saca), "pt", {
+            numeric: true,
+          }) || a.Ordem - b.Ordem,
+      );
+    return rows;
+  }
+  function routeText() {
+    let t = `Rota otimizada — ${new Date().toLocaleDateString("pt-BR")} (${S.order.length} paradas, ${S.ids.reduce((a, i) => a + S.stops[i].n, 0)} pacotes)\nFormato: nº da parada | endereço | bairro | pacotes | saca | códigos\n`;
+    S.order.forEach((id, idx) => {
+      const s = S.stops[id];
+      t += `${idx + 1} | ${s.street} | ${s.bairro} | ${s.n} | ${S.bagOf[id] !== undefined ? "Saca " + S.bagOf[id] : "-"} | ${s.tns.join(", ")}\n`;
+    });
+    return t;
+  }
+  function dlSheet(rows, prefix, sheet) {
+    if (typeof XLSX === "undefined") {
+      toast("A biblioteca de planilha não carregou.");
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), sheet);
+    const d = new Date(),
+      name = `${prefix}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xlsx`;
+    try {
+      XLSX.writeFile(wb, name);
+      toast("Planilha baixada: " + name);
+    } catch (e) {
+      console.error(e);
+      toast("Não consegui baixar neste navegador.");
+    }
+  }
+  function copyText(t, ok) {
+    try {
+      navigator.clipboard.writeText(t).then(
+        () => toast(ok),
+        () => toast("Não consegui copiar neste navegador."),
+      );
+    } catch (e) {
+      toast("Não consegui copiar neste navegador.");
+    }
+  }
+  function renderBags() {
+    const c = S.bagCfg,
+      gs = bagGroups(),
+      el = $("#bags");
+    el.innerHTML = `<div class="card"><h2>Separar em sacas</h2>
+    <label class="bagl">Como separar
+      <select id="bagMode"><option value="rota"${c.mode === "rota" ? " selected" : ""}>Pela ordem da rota (recomendado)</option><option value="digito"${c.mode === "digito" ? " selected" : ""}>Pelo 1º dígito do número da casa</option></select></label>
+    <label class="bagl" id="bagNWrap"${c.mode === "digito" ? ' style="display:none"' : ""}>Quantas sacas
+      <input type="number" id="bagN" class="posin" min="1" max="20" value="${esc(c.n)}"></label>
+    <p class="hint">${c.mode === "rota" ? "Divide a rota em trechos seguidos com quantidade parecida de pacotes: cada saca cobre uma parte do caminho, então você abre uma saca de cada vez. Uma parada com vários pacotes nunca é dividida." : "Separa como você faz hoje: casas cujo número começa com 1 numa saca, com 2 em outra, e assim por diante."}</p>
+    <div class="row"><button class="primary" data-act="genbags">${gs.length ? "Refazer sacas" : "Gerar sacas"}</button>${gs.length ? '<button data-act="clearbags">Limpar sacas</button>' : ""}</div>
+    ${gs.length ? '<p class="hint">As sacas ficam fixas mesmo que você reotimize a rota depois, porque os pacotes já estão fisicamente separados. Use "Refazer sacas" para recalcular.</p>' : ""}</div>
+    ${
+      gs.length
+        ? `<div class="card"><div class="row"><button data-act="copybags">Copiar lista das sacas</button><button data-act="dlbags">Baixar planilha das sacas</button></div></div>` +
+          gs
+            .map((g) => {
+              const bairros = [
+                ...new Set(
+                  g.items.map((i) => S.stops[i.id].bairro).filter(Boolean),
+                ),
+              ]
+                .slice(0, 3)
+                .join(", ");
+              const nums = g.items.map((i) => i.idx + 1);
+              return `<details class="card bagc"><summary><b>Saca ${esc(g.b)}</b> · ${g.pk} pacotes · ${g.items.length} paradas${S.bagCfg.mode === "rota" ? ` · paradas ${Math.min(...nums)}–${Math.max(...nums)}` : ""}<br><span class="meta">${esc(bagLabel(g.b) || bairros)}</span></summary>
+        ${g.items.map(({ id, idx }) => `<div class="bagline"><b>${idx + 1}.</b> ${esc(S.stops[id].street)} <span class="meta">· ${esc(S.stops[id].bairro)}${S.stops[id].n > 1 ? " · " + S.stops[id].n + " pacotes" : ""}</span></div>`).join("")}</details>`;
+            })
+            .join("")
+        : ""
+    }
+    <div class="card"><h2>Levar para outra IA ou planilha</h2><p class="hint">Exporta a rota na ordem otimizada, com a saca de cada pacote.</p>
+      <div class="row"><button data-act="copyroute">Copiar rota em texto</button><button data-act="dlroute">Baixar rota (.xlsx)</button></div></div>`;
+  }
   function downloadDay() {
     if (typeof XLSX === "undefined") {
       toast("A biblioteca de planilha não carregou.");
@@ -1477,8 +1840,40 @@
     el.innerHTML = `<h2>Resumo do dia</h2>
     <p><b>${d.okPk}</b> pacotes entregues em <b>${d.okStops}</b> paradas${d.badPk ? ` · <b>${d.badPk}</b> não entregues` : ""}</p>
     ${rs.length ? `<p class="meta">${rs.map(([r, n]) => esc(r) + ": " + n).join(" · ")}</p>` : ""}
+    ${(() => {
+      const pc = paceCalc();
+      if (pc.pairs < 2) return "";
+      const dm = Math.round(pc.delay / 60);
+      return (
+        `<p><b>Ritmo:</b> ${Math.abs(dm) < 3 ? "dentro do previsto" : dm > 0 ? `<b>${dm} min atrás</b> do previsto` : `<b>${-dm} min adiantado</b> em relação ao previsto`}${pc.pause > 0 ? ` · parado/pausas: ${fmtDur(pc.pause / 60)}` : ""}</p>
+      <p class="meta">Previsto para o trecho feito: ${fmtDur(pc.sumM / 60)} · real: ${fmtDur(pc.sumA / 60)} (deslocamento + ${cfg.svc} min por parada).</p>` +
+        (pc.worst.length
+          ? `<p class="meta"><b>Onde mais demorou:</b></p>` +
+            pc.worst
+              .map(
+                (l) =>
+                  `<div class="meta">• ${esc(S.stops[l.id].street)} (${S.stops[l.id].n} pac.) — ${fmtDur(l.A / 60)}, previsto ${fmtDur(l.M / 60)}</div>`,
+              )
+              .join("")
+          : "")
+      );
+    })()}
     ${d.mins != null ? `<p class="meta">Tempo entre a primeira e a última marcação: ${fmtDur(d.mins)}${d.mins >= 10 ? ` · ${(d.okStops / (d.mins / 60)).toFixed(1)} paradas/hora` : ""}</p>` : '<p class="meta">Marque as entregas para ver tempo e ritmo.</p>'}
-    ${d.badList.length ? `<h2 style="margin-top:12px">Não entregues (${d.badList.length})</h2>` + d.badList.map((f) => `<div class="stop failed" style="padding:8px 4px"><div class="num">${f.num}</div><div class="body"><div class="addr">${esc(f.street)}</div><div class="meta">${esc(f.bairro)} · <b>${esc(f.reason)}</b>${f.t ? " · " + clock(f.t) : ""}${f.n > 1 ? " · " + f.n + " pacotes" : ""}</div>${f.note ? `<div class="obs">Obs.: ${esc(f.note)}</div>` : ""}${f.tns.length ? `<div class="tn">${f.tns.map(esc).join("<br>")}</div>` : ""}<div class="acts"><button data-act="retry" data-id="${esc(f.id)}">Tentar de novo</button>${f.where ? `<a class="btn" href="https://maps.google.com/?q=${f.where.lat},${f.where.lon}" target="_blank" rel="noopener">Onde marquei</a>` : ""}</div></div></div>`).join("") : ""}
+    ${d.badList.length ? `<h2 style="margin-top:12px">Não entregues (${d.badList.length})</h2>` + d.badList.map((f) => `<div class="stop failed" style="padding:8px 4px"><div class="num">${f.num}</div><div class="body"><div class="addr">${esc(f.street)}</div><div class="meta">${esc(f.bairro)} · <b>${esc(f.reason)}</b>${f.t ? " · " + clock(f.t) : ""}${f.n > 1 ? " · " + f.n + " pacotes" : ""}</div>${f.note ? `<div class="obs">Obs.: ${esc(f.note)}</div>` : ""}${f.tns.length ? `<div class="tn">${f.tns.map(esc).join("<br>")}</div>` : ""}<div class="acts"><button class="ok" data-act="markok" data-id="${esc(f.id)}">Entreguei</button><button data-act="retry" data-id="${esc(f.id)}">Voltar p/ pendente</button>${f.where ? `<a class="btn" href="https://maps.google.com/?q=${f.where.lat},${f.where.lon}" target="_blank" rel="noopener">Onde marquei</a>` : ""}</div></div></div>`).join("") : ""}
+    ${(() => {
+      const m = missingPrev();
+      return m.length
+        ? `<h2 style="margin-top:12px">Pendentes de dias anteriores que não estão nesta planilha (${m.length})</h2>` +
+            m
+              .sort((a, b) => (a.d < b.d ? 1 : -1))
+              .map(
+                (e) =>
+                  `<div class="stop failed" style="padding:6px 4px"><div class="body"><div class="addr">${esc(e.a)}</div><div class="meta">${esc(e.b || "")} · ${esc(dmy(e.d))} · <b>${e.s === "fail" ? esc(e.r || "não entregue") : "não marcada"}</b></div><div class="tn">${esc(e.tn)}</div></div></div>`,
+              )
+              .join("") +
+            '<div class="row"><button data-act="copymiss">Copiar essa lista</button></div>'
+        : "";
+    })()}
     <div class="row" style="margin-top:8px"><button data-act="copyrep">Copiar resumo</button>${d.badList.length ? '<button data-act="copyfail">Copiar só os não entregues</button>' : ""}<button data-act="dlday">Baixar planilha do dia (.xlsx)</button><button data-act="endday">Encerrar dia (guardar no histórico)</button></div>
     ${
       d.hist.length
@@ -1513,6 +1908,7 @@
     renderNow();
     renderMap(fit);
     renderList();
+    renderBags();
     renderReport();
     renderSettings();
     if (S.roads) scheduleLegs();
@@ -1540,6 +1936,7 @@
     S.where[id] = whereNow();
     S.lastDone = id;
     S.failFor = null;
+    S.confirmFor = null;
   }
   function markFail(id, reason, note) {
     S.fail[id] = reason;
@@ -1550,6 +1947,7 @@
     S.where[id] = whereNow();
     S.lastDone = id;
     S.failFor = null;
+    S.confirmFor = null;
   }
   function undo(id) {
     delete S.done[id];
@@ -1673,6 +2071,10 @@
       if (S.done[id]) {
         undo(id);
         afterMark();
+      } else if (S.stops[id].n > 1) {
+        S.confirmFor = S.confirmFor === id ? null : id;
+        S.failFor = null;
+        render();
       } else {
         const prev = S.lastDone;
         markDone(id);
@@ -1685,10 +2087,73 @@
           fitFocus();
         });
       }
+    } else if (a === "confirm") {
+      const box = el.closest(".confbox"),
+        miss = [...box.querySelectorAll("input:not(:checked)")].map(
+          (i) => i.value,
+        ),
+        prev = S.lastDone;
+      if (!miss.length) {
+        markDone(id);
+        afterMark();
+        toastAct(
+          "Entregue (" + S.stops[id].n + " pacotes).",
+          "Desfazer",
+          () => {
+            undo(id);
+            S.lastDone = prev;
+            save();
+            render();
+            fitFocus();
+          },
+        );
+      } else {
+        markFail(id, "Entrega parcial", "Faltou entregar: " + miss.join(", "));
+        afterMark();
+        toastAct(
+          "Parcial registrada: faltaram " + miss.length + ".",
+          "Desfazer",
+          () => {
+            undo(id);
+            S.lastDone = prev;
+            save();
+            render();
+            fitFocus();
+          },
+        );
+      }
+    } else if (a === "cancelconf") {
+      S.confirmFor = null;
+      render();
+    } else if (a === "markok") {
+      const prev = S.lastDone,
+        r = S.fail[id],
+        n = S.failNote[id];
+      markDone(id);
+      S.confirmFor = null;
+      afterMark();
+      toastAct("Marcada como entregue.", "Desfazer", () => {
+        undo(id);
+        if (r) {
+          S.fail[id] = r;
+          if (n) S.failNote[id] = n;
+        }
+        S.lastDone = prev;
+        save();
+        render();
+      });
+    } else if (a === "undo") {
+      undo(id);
+      S.confirmFor = null;
+      save();
+      render();
+      fitFocus();
+      toast("Voltou para pendente.");
     } else if (a === "retry") {
       undo(id);
       save();
       render();
+      toast("Voltou para pendente.");
     } else if (a === "failmenu") {
       S.failFor = S.failFor === id ? null : id;
       render();
@@ -1726,6 +2191,28 @@
       render();
       toast(v ? "Anotação salva para este endereço." : "Anotação apagada.");
     } else if (a === "dlday") downloadDay();
+    else if (a === "newfile") newFile();
+    else if (a === "genbags") {
+      const m = $("#bagMode"),
+        n = $("#bagN");
+      S.bagCfg = {
+        mode: m ? m.value : S.bagCfg.mode,
+        n: n && parseInt(n.value, 10) > 0 ? parseInt(n.value, 10) : S.bagCfg.n,
+      };
+      genBags();
+      toast("Sacas geradas.");
+    } else if (a === "clearbags") {
+      S.bagOf = {};
+      save();
+      render();
+      toast("Sacas removidas.");
+    } else if (a === "copybags")
+      copyText(bagText(), "Lista das sacas copiada.");
+    else if (a === "dlbags") dlSheet(routeRows(true), "sacas", "Sacas");
+    else if (a === "copyroute")
+      copyText(routeText(), "Rota copiada. Cole na outra IA.");
+    else if (a === "dlroute")
+      dlSheet(routeRows(false), "rota-ordenada", "Rota");
     else if (a === "up") move(id, -1);
     else if (a === "down") move(id, 1);
     else if (a === "fit") showFit(id);
@@ -1782,6 +2269,16 @@
       } catch (e) {
         toast("Não consegui copiar neste navegador.");
       }
+    } else if (a === "copymiss") {
+      const t =
+        "Pendentes de dias anteriores:\n" +
+        missingPrev()
+          .map(
+            (e) =>
+              `• ${e.a} (${e.b || ""}) — ${dmy(e.d)} ${e.s === "fail" ? e.r || "não entregue" : "não marcada"}\n  ${e.tn}`,
+          )
+          .join("\n");
+      copyText(t, "Lista copiada.");
     } else if (a === "endday") {
       const d = dayStats(),
         h = store.get("rota:hist") || [];
@@ -1847,8 +2344,11 @@
   $("#btnRe").addEventListener("click", () =>
     reoptRest("Restantes reotimizadas a partir da última entrega"),
   );
-  $("#btnNew").addEventListener("click", () => {
-    if (S && S.busy) return;
+  function newFile() {
+    if (S && S.busy) {
+      toast("Aguarde o cálculo terminar.");
+      return;
+    }
     S = null;
     selId = null;
     store.del("rota:last");
@@ -1857,7 +2357,9 @@
     $("#app").classList.add("hidden");
     $("#intro").classList.remove("hidden");
     $("#file").value = "";
-  });
+  }
+  $("#btnNew").addEventListener("click", newFile);
+  $("#btnNew2").addEventListener("click", newFile);
   $("#btnCopy").addEventListener("click", () => {
     const t =
       "Ordem\tCódigo\tEndereço\n" +
@@ -1907,7 +2409,7 @@
     );
   function openPanel(tab) {
     $("#panel").classList.remove("hidden");
-    ["list", "rep", "set"].forEach((t) => {
+    ["list", "bag", "rep", "set"].forEach((t) => {
       $("#tab-" + t).classList.toggle("hidden", t !== tab);
     });
     document
@@ -1932,7 +2434,21 @@
       }
     });
   }
-  ["#now", "#list", "#report"].forEach((s) => delegate($(s)));
+  ["#now", "#list", "#report", "#bags"].forEach((s) => delegate($(s)));
+  $("#bags").addEventListener("change", (e) => {
+    if (!S) return;
+    if (e.target.id === "bagMode") {
+      S.bagCfg.mode = e.target.value;
+      $("#bagNWrap").style.display = e.target.value === "digito" ? "none" : "";
+    }
+    if (e.target.id === "bagN") {
+      const v = parseInt(e.target.value, 10);
+      if (v > 0) S.bagCfg.n = Math.min(20, v);
+    }
+  });
+  $("#btnDlRoute").addEventListener("click", () => {
+    if (S) dlSheet(routeRows(false), "rota-ordenada", "Rota");
+  });
 
   // ajustes
   $("#cfgNav").addEventListener("change", (e) => {

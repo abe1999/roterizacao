@@ -170,6 +170,75 @@
     }
     return "";
   }
+  /* ---- separa "rua + número" dos detalhes (quadra, casa, bloco...) para agrupar o mesmo prédio/condomínio ---- */
+  const DETAIL =
+    /\b(?:quadra|qd|q|casa|cs|c|lote|lt|l|bloco|bl|apartamento|apto|ap)\.?\s*-?\s*[0-9]+[a-z]?\b/gi;
+  const STREET_WORDS = new Set([
+    "rua",
+    "r",
+    "av",
+    "avenida",
+    "travessa",
+    "trav",
+    "alameda",
+    "estrada",
+    "rodovia",
+    "beco",
+    "via",
+  ]);
+  const ABBR = [
+    [/^r\s+/, "rua "],
+    [/^av\s+/, "avenida "],
+    [/^trav\s+/, "travessa "],
+    [/^est\s+/, "estrada "],
+    [/^rod\s+/, "rodovia "],
+    [/^al\s+/, "alameda "],
+  ];
+  function splitAddress(addr) {
+    const parts = addr
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    let ni = -1;
+    for (let i = 1; i < parts.length; i++) {
+      if (/^(\d+[a-z]?|s\/n|sn)$/i.test(parts[i])) {
+        ni = i;
+        break;
+      }
+    }
+    if (ni < 0) {
+      const st = parts.slice(0, 2).join(", ") || addr;
+      return { street: st, key: norm(st), obs: parts.slice(2) };
+    }
+    const det = [];
+    let st = parts
+      .slice(0, ni)
+      .join(", ")
+      .replace(DETAIL, (m, off, str) => {
+        const w = str
+          .slice(0, off)
+          .trim()
+          .split(/\s+/)
+          .pop()
+          .toLowerCase()
+          .replace(/\./g, "");
+        if (m.replace(/[^a-z]/gi, "").length === 1 && STREET_WORDS.has(w))
+          return m; // ex.: "Rua C 12" é nome de rua
+        det.push(m.trim());
+        return " ";
+      })
+      .replace(/\s+/g, " ")
+      .replace(/[\s,\-]+$/, "")
+      .trim();
+    if (!st) st = parts[0];
+    const num = parts[ni];
+    let k = norm(st).replace(/\./g, "").replace(/\s+/g, " ");
+    for (const [re, rp] of ABBR) k = k.replace(re, rp);
+    const obs = [];
+    if (det.length) obs.push(det.join(" "));
+    parts.slice(ni + 1).forEach((x) => obs.push(x));
+    return { street: st + ", " + num, key: k + "|" + norm(num), obs };
+  }
   const PHONE = /(?:\+?55\s?)?\(?(\d{2})\)?[\s.-]?(9?\d{4})[\s.-]?(\d{4})/;
   function parseRows(rows) {
     const stops = {};
@@ -208,13 +277,9 @@
       const zip = String(
         pick(r, ["Zipcode/Postal code", "CEP", "Zipcode"]) || "",
       ).trim();
-      const parts = addr
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const street = parts.slice(0, 2).join(", ") || addr;
-      const obs = parts.slice(2).join(", ");
-      const key = norm(street) + "|" + norm(city);
+      const sp = splitAddress(addr);
+      const street = sp.street;
+      const key = sp.key + "|" + norm(city);
       let s = stops[key];
       if (!s)
         s = stops[key] = {
@@ -233,10 +298,12 @@
       s.lat += lat;
       s.lon += lon;
       s.n++;
-      if (obs && !s.obs.includes(obs)) s.obs.push(obs);
+      sp.obs.forEach((o) => {
+        if (o && !s.obs.includes(o)) s.obs.push(o);
+      });
       if (tn) s.tns.push(tn);
       if (!s.phone) {
-        const m = PHONE.exec(obs);
+        const m = PHONE.exec(sp.obs.join(", "));
         if (m) s.phone = "55" + m[1] + m[2] + m[3];
       }
     }

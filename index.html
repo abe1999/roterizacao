@@ -2,7 +2,10 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#1f6feb" />
     <title>Rota de Entregas</title>
     <link rel="manifest" href="manifest.webmanifest" />
@@ -14,11 +17,10 @@
   <body>
     <div class="wrap">
       <h1>Rota de Entregas</h1>
-      <p class="sub" id="sub">
+      <p class="sub">
         Importe a planilha da rota (SPX) e o app agrupa as paradas e sugere a
         melhor ordem.
       </p>
-
       <div id="intro">
         <label class="drop" id="drop">
           <b>Toque para escolher a planilha .xlsx</b>
@@ -41,42 +43,70 @@
           Instalar no celular
         </button>
       </div>
+      <p class="foot">
+        Mapa ©
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener"
+          >OpenStreetMap</a
+        >. Tempos de viagem calculados com OSRM (dados OpenStreetMap).
+      </p>
+    </div>
 
-      <div id="app" class="hidden">
-        <div class="card" id="topcard">
-          <div class="stats" id="stats"></div>
-          <div class="bar"><i id="prog"></i></div>
-          <div id="warnbox"></div>
-        </div>
-
-        <div class="card now" id="now"></div>
-
-        <div class="card">
-          <div id="map" role="application" aria-label="Mapa das paradas"></div>
-          <p class="hint" id="maphint">
-            Verde ▶ = início (arraste para mudar). Laranja = parada atual. Linha
-            azul = trajeto pelas ruas; tracejada = ainda calculando.
-          </p>
-          <div class="row" style="margin-top: 10px">
-            <button id="btnRe" class="primary">Reotimizar restantes</button>
-            <button id="btnGps">Usar minha localização</button>
-            <button id="btnFit">Ver tudo</button>
-            <button id="btnOpt">Refazer do zero</button>
-            <button id="btnCopy">Copiar ordem</button>
-            <button id="btnNew">Novo arquivo</button>
+    <div id="app" class="hidden">
+      <header id="topbar">
+        <div class="tb-main">
+          <div class="tb-stat">
+            <b id="tbDone">0</b><span id="tbDoneLbl">entregues</span>
           </div>
+          <div class="tb-stat"><b id="tbLeft">0</b><span>faltam</span></div>
+          <div class="tb-stat">
+            <b id="tbEta">—</b><span>fim previsto</span>
+          </div>
+          <button id="btnMenu" aria-label="Abrir menu">☰</button>
         </div>
-
-        <div class="card" id="listCard">
-          <h2>Todas as paradas</h2>
-          <div id="list"></div>
+        <div class="bar"><i id="prog"></i></div>
+        <div id="netflag" class="netflag hidden">
+          Sem ruas reais agora: usando estimativa em linha reta
         </div>
+      </header>
 
-        <div class="card" id="report"></div>
+      <div id="mapwrap">
+        <div id="map" role="application" aria-label="Mapa das paradas"></div>
+        <div class="mapbtns">
+          <button id="btnFocus" aria-label="Ir para a parada atual">
+            Atual
+          </button>
+          <button id="btnFit" aria-label="Ver todas as paradas">Tudo</button>
+          <button id="btnGps" aria-label="Usar minha localização como início">
+            📍 Início aqui
+          </button>
+        </div>
+      </div>
 
-        <details class="card" id="settings">
-          <summary><b>Ajustes</b></summary>
-          <div class="set">
+      <section id="sheet">
+        <div id="now"></div>
+        <div class="sheetrow">
+          <button id="btnList">Todas as paradas</button>
+          <button id="btnRe">Reotimizar restantes</button>
+        </div>
+      </section>
+
+      <div id="panel" class="hidden">
+        <div class="ptabs">
+          <button data-tab="list" class="on">Paradas</button>
+          <button data-tab="rep">Resumo</button>
+          <button data-tab="set">Ajustes</button>
+          <button id="btnClose" class="close" aria-label="Fechar">✕</button>
+        </div>
+        <div id="tab-list">
+          <div id="warnbox"></div>
+          <div class="card" id="listCard"><div id="list"></div></div>
+        </div>
+        <div id="tab-rep" class="hidden"><div id="report"></div></div>
+        <div id="tab-set" class="hidden">
+          <div class="card set">
             <label
               >App de navegação
               <select id="cfgNav">
@@ -89,6 +119,10 @@
               abrir a navegação da próxima</label
             >
             <label class="chk"
+              ><input type="checkbox" id="cfgAwake" /> Manter a tela
+              ligada</label
+            >
+            <label class="chk"
               ><input type="checkbox" id="cfgBig" /> Modo motorista (letras e
               botões maiores)</label
             >
@@ -96,6 +130,16 @@
               ><input type="checkbox" id="cfgLoop" /> Terminar de volta no ponto
               de início</label
             >
+            <label
+              >Mapa
+              <select id="cfgMap">
+                <option value="auto">
+                  Automático (segue o tema do aparelho)
+                </option>
+                <option value="light">Claro</option>
+                <option value="dark">Escuro</option>
+              </select>
+            </label>
             <label
               >Tempo médio por parada (min)
               <input
@@ -120,22 +164,19 @@
               Mudanças de "voltar ao início", tempo por parada e horário valem
               na próxima otimização.
             </p>
+          </div>
+          <div class="card">
+            <h2>Ferramentas</h2>
             <div class="row">
+              <button id="btnCopy">Copiar ordem</button>
+              <button id="btnOpt">Refazer do zero</button>
               <button id="btnForget">Esquecer ajustes aprendidos</button>
+              <button id="btnNew">Novo arquivo</button>
             </div>
             <p class="hint" id="prefInfo"></p>
           </div>
-        </details>
+        </div>
       </div>
-      <p class="foot">
-        Mapa ©
-        <a
-          href="https://www.openstreetmap.org/copyright"
-          target="_blank"
-          rel="noopener"
-          >OpenStreetMap</a
-        >. Tempos de viagem calculados com OSRM (dados OpenStreetMap).
-      </p>
     </div>
     <div class="toast" id="toast"></div>
 

@@ -86,7 +86,16 @@
 
   /* ---------- ajustes e aprendizado ---------- */
   const cfg = Object.assign(
-    { nav: "waze", auto: false, big: false, loop: false, svc: 2, startAt: "" },
+    {
+      nav: "waze",
+      auto: false,
+      big: false,
+      loop: false,
+      svc: 2,
+      startAt: "",
+      awake: true,
+      map: "auto",
+    },
     store.get("rota:cfg") || {},
   );
   const saveCfg = () => store.set("rota:cfg", cfg);
@@ -106,7 +115,10 @@
     map = null,
     layer = null,
     startMk = null,
-    meMk = null;
+    meMk = null,
+    markers = {},
+    watchId = null,
+    wl = null;
 
   const isFin = (id) => !!(S.done[id] || S.fail[id]);
   const pending = () => S.order.filter((i) => !isFin(i));
@@ -691,7 +703,185 @@
     legBusy = false;
   }
 
-  /* ---------- arquivo ---------- */
+  /* ---------- GPS e tela ligada ---------- */
+  function getPosOnce(ms) {
+    return new Promise((res) => {
+      if (!navigator.geolocation) return res(null);
+      let done = false;
+      const t = setTimeout(() => {
+        if (!done) {
+          done = true;
+          res(null);
+        }
+      }, ms);
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          if (done) return;
+          done = true;
+          clearTimeout(t);
+          res({ lat: p.coords.latitude, lon: p.coords.longitude });
+        },
+        () => {
+          if (done) return;
+          done = true;
+          clearTimeout(t);
+          res(null);
+        },
+        { enableHighAccuracy: true, timeout: ms, maximumAge: 30000 },
+      );
+    });
+  }
+  function updateMe() {
+    if (!map || !S || !S.me) return;
+    if (!meMk)
+      meMk = L.marker([S.me.lat, S.me.lon], {
+        icon: L.divIcon({
+          className: "",
+          html: '<div class="me"></div>',
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        }),
+        interactive: false,
+        zIndexOffset: 1500,
+      }).addTo(map);
+    else meMk.setLatLng([S.me.lat, S.me.lon]);
+  }
+  function startWatch() {
+    if (watchId !== null || !navigator.geolocation) return;
+    try {
+      watchId = navigator.geolocation.watchPosition(
+        (p) => {
+          if (!S) return;
+          S.me = {
+            lat: p.coords.latitude,
+            lon: p.coords.longitude,
+            t: Date.now(),
+          };
+          updateMe();
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 5000 },
+      );
+    } catch (e) {}
+  }
+  async function wake() {
+    try {
+      if (cfg.awake && "wakeLock" in navigator && !wl) {
+        wl = await navigator.wakeLock.request("screen");
+        wl.addEventListener("release", () => {
+          wl = null;
+        });
+      }
+    } catch (e) {
+      wl = null;
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && S) wake();
+  });
+  function applyMapTheme() {
+    const dark =
+      cfg.map === "dark" ||
+      (cfg.map === "auto" &&
+        window.matchMedia &&
+        matchMedia("(prefers-color-scheme: dark)").matches);
+    $("#map").classList.toggle("darkmap", dark);
+  }
+  if (window.matchMedia)
+    matchMedia("(prefers-color-scheme: dark)").addEventListener(
+      "change",
+      applyMapTheme,
+    );
+
+  /* ---------- sessão (arquivo carregado) ---------- */
+  function startSession(parsed, name, isBoot) {
+    const ids = Object.keys(parsed.stops);
+    const sig = name + "|" + parsed.total + "|" + ids.length;
+    S = {
+      sig,
+      name,
+      stops: parsed.stops,
+      ids,
+      idx: Object.fromEntries(ids.map((id, i) => [id, i])),
+      M: null,
+      SV: null,
+      snap: null,
+      flags: {},
+      legs: {},
+      roads: false,
+      busy: false,
+      order: [],
+      done: {},
+      fail: {},
+      times: {},
+      cons: {},
+      start: null,
+      lastDone: null,
+      skipped: parsed.skipped,
+      total: parsed.total,
+      failFor: null,
+      fitInfo: null,
+      me: null,
+    };
+    const cen = {
+      lat: ids.reduce((a, i) => a + parsed.stops[i].lat, 0) / ids.length,
+      lon: ids.reduce((a, i) => a + parsed.stops[i].lon, 0) / ids.length,
+    };
+    const sv = store.get("rota:" + sig);
+    const restored = !!(
+      sv &&
+      Array.isArray(sv.order) &&
+      sv.order.length === ids.length &&
+      sv.order.every((i) => parsed.stops[i])
+    );
+    if (restored) {
+      S.order = sv.order;
+      S.done = sv.done || {};
+      S.fail = sv.fail || {};
+      S.times = sv.times || {};
+      S.cons = sv.cons || {};
+      S.start = sv.start || cen;
+      S.lastDone = sv.lastDone || null;
+    } else {
+      S.start = cen;
+      S.order = optimize("S", ids, 0);
+    }
+    store.set("rota:last", {
+      name,
+      sig,
+      stops: parsed.stops,
+      skipped: parsed.skipped,
+      total: parsed.total,
+    });
+    $("#intro").classList.add("hidden");
+    $("#app").classList.remove("hidden");
+    document.body.classList.add("app-mode");
+    applyMapTheme();
+    render(true);
+    wake();
+    startWatch();
+    work(async () => {
+      if (!restored) {
+        toast("Buscando sua localização…");
+        const me = await getPosOnce(6000);
+        if (me) {
+          S.start = me;
+          S.me = { lat: me.lat, lon: me.lon, t: Date.now() };
+          updateMe();
+        }
+      }
+      await prepare();
+      if (!restored) {
+        toast("Otimizando…");
+        await sleep(60);
+        S.order = optimize("S", S.ids);
+        save();
+      } else
+        toast(
+          isBoot ? "Continuando a rota anterior" : "Rota anterior restaurada",
+        );
+    }, true);
+  }
   function loadFile(file) {
     if (!file) return;
     if (typeof XLSX === "undefined") {
@@ -706,71 +896,11 @@
           defval: "",
         });
         const res = parseRows(rows);
-        const ids = Object.keys(res.stops);
-        if (!ids.length) {
+        if (!Object.keys(res.stops).length) {
           toast("Não achei paradas com coordenadas nessa planilha.");
           return;
         }
-        const sig = file.name + "|" + res.total + "|" + ids.length;
-        S = {
-          sig,
-          stops: res.stops,
-          ids,
-          idx: Object.fromEntries(ids.map((id, i) => [id, i])),
-          M: null,
-          SV: null,
-          snap: null,
-          flags: {},
-          legs: {},
-          roads: false,
-          busy: false,
-          order: [],
-          done: {},
-          fail: {},
-          times: {},
-          cons: {},
-          start: null,
-          lastDone: null,
-          skipped: res.skipped,
-          total: res.total,
-          failFor: null,
-          fitInfo: null,
-        };
-        const cen = {
-          lat: ids.reduce((a, i) => a + res.stops[i].lat, 0) / ids.length,
-          lon: ids.reduce((a, i) => a + res.stops[i].lon, 0) / ids.length,
-        };
-        const sv = store.get("rota:" + sig);
-        const restored =
-          sv &&
-          Array.isArray(sv.order) &&
-          sv.order.length === ids.length &&
-          sv.order.every((i) => res.stops[i]);
-        if (restored) {
-          S.order = sv.order;
-          S.done = sv.done || {};
-          S.fail = sv.fail || {};
-          S.times = sv.times || {};
-          S.cons = sv.cons || {};
-          S.start = sv.start || cen;
-          S.lastDone = sv.lastDone || null;
-        } else {
-          S.start = cen;
-          S.order = optimize("S", ids, 0);
-        }
-        $("#intro").classList.add("hidden");
-        $("#app").classList.remove("hidden");
-        $("#sub").classList.add("hidden");
-        render(true);
-        work(async () => {
-          await prepare();
-          if (!restored) {
-            toast("Otimizando…");
-            await sleep(60);
-            S.order = optimize("S", S.ids);
-            save();
-          } else toast("Rota anterior restaurada");
-        }, true);
+        startSession(res, file.name, false);
       } catch (e) {
         console.error(e);
         toast("Não consegui ler esse arquivo.");
@@ -805,34 +935,79 @@
 
   /* ---------- mapa ---------- */
   function initMap() {
-    map = L.map("map", { zoomControl: true, attributionControl: false });
+    map = L.map("map", { zoomControl: false, attributionControl: false });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
     }).addTo(map);
+    L.control
+      .attribution({ prefix: false })
+      .addAttribution("© OpenStreetMap")
+      .addTo(map);
     layer = L.layerGroup().addTo(map);
+    if (window.ResizeObserver)
+      new ResizeObserver(() => map.invalidateSize()).observe($("#mapwrap"));
+    map.on("popupopen", (e) => {
+      const el = e.popup.getElement();
+      if (!el) return;
+      el.querySelectorAll("[data-popact]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const id = b.dataset.id;
+          map.closePopup();
+          if (b.dataset.popact === "first") {
+            S.fitInfo = null;
+            placeAt(id, 0);
+            fitFocus();
+          }
+        }),
+      );
+    });
   }
-  const pinIcon = (txt, cls, sz) =>
+  const pinIcon = (txt, cls, sz, cnt) =>
     L.divIcon({
       className: "",
-      html: `<div class="pin ${cls}">${txt}</div>`,
+      html: `<div class="pin ${cls}">${txt}${cnt > 1 ? `<span class="cnt">${cnt}</span>` : ""}</div>`,
       iconSize: [sz, sz],
       iconAnchor: [sz / 2, sz / 2],
     });
   function fitAll() {
+    if (!map || !S) return;
     const pts = S.order
       .map((i) => [S.stops[i].lat, S.stops[i].lon])
       .concat([[S.start.lat, S.start.lon]]);
-    map.fitBounds(L.latLngBounds(pts), { padding: [24, 24] });
+    map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
+  }
+  function fitFocus() {
+    if (!map || !S) return;
+    map.invalidateSize();
+    const o = curOrigin(),
+      op = o === "S" ? S.start : S.stops[o];
+    const pts = [[op.lat, op.lon]].concat(
+      pending()
+        .slice(0, 6)
+        .map((i) => [S.stops[i].lat, S.stops[i].lon]),
+    );
+    if (S.me && Date.now() - S.me.t < 120000) pts.push([S.me.lat, S.me.lon]);
+    if (pts.length < 2) {
+      map.setView(pts[0], 17);
+      return;
+    }
+    map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 17 });
+  }
+  function popupHtml(id, idx) {
+    const s = S.stops[id];
+    return `<b>${idx + 1}. ${esc(s.street)}</b><br><span class="meta">${esc(s.bairro)}${s.n > 1 ? " · " + s.n + " pacotes" : ""}</span>
+    <div class="pb"><a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar</a>${isFin(id) ? "" : `<button data-popact="first" data-id="${esc(id)}">Ir por esta primeiro</button>`}</div>`;
   }
   function renderMap(fit) {
     if (!map) initMap();
     map.invalidateSize();
     layer.clearLayers();
+    markers = {};
     const path = [curOrigin()].concat(pending());
     for (let k = 0; k < path.length - 1; k++) {
       const g = S.legs && S.legs[legKey(path[k], path[k + 1])];
       if (g && g.length > 1)
-        L.polyline(g, { color: "#1f6feb", weight: 4, opacity: 0.8 }).addTo(
+        L.polyline(g, { color: "#1f6feb", weight: 5, opacity: 0.85 }).addTo(
           layer,
         );
       else {
@@ -843,31 +1018,31 @@
             [pa.lat, pa.lon],
             [pb.lat, pb.lon],
           ],
-          { color: "#667085", weight: 2, opacity: 0.6, dashArray: "4 6" },
+          { color: "#667085", weight: 2, opacity: 0.7, dashArray: "4 6" },
         ).addTo(layer);
       }
     }
     const cur = pending()[0];
     S.order.forEach((id, idx) => {
       const s = S.stops[id];
-      const cls =
-        (S.done[id]
-          ? "done "
-          : S.fail[id]
-            ? "fail "
-            : id === cur
-              ? "now "
-              : "") + (id === selId ? "sel" : "");
+      const cls = S.done[id]
+        ? "done "
+        : S.fail[id]
+          ? "fail "
+          : id === cur
+            ? "now "
+            : "";
       const sz = id === cur ? 32 : 26;
-      L.marker([s.lat, s.lon], {
-        icon: pinIcon(idx + 1, cls, sz),
-        zIndexOffset: id === cur ? 1200 : id === selId ? 1000 : 0,
+      const m = L.marker([s.lat, s.lon], {
+        icon: pinIcon(idx + 1, cls, sz, s.n),
+        zIndexOffset: id === cur ? 1200 : 0,
       })
-        .on("click", () => select(id, true))
+        .bindPopup(popupHtml(id, idx))
         .addTo(layer);
+      markers[id] = m;
     });
     startMk = L.marker([S.start.lat, S.start.lon], {
-      icon: pinIcon("▶", "start", 30),
+      icon: pinIcon("▶", "start", 30, 0),
       draggable: true,
       zIndexOffset: 900,
     }).addTo(layer);
@@ -875,6 +1050,7 @@
       const ll = startMk.getLatLng();
       S.start = { lat: ll.lat, lon: ll.lng };
       dropStartLegs();
+      S.lastDone = null;
       work(async () => {
         await prepare();
         toast("Otimizando…");
@@ -883,7 +1059,8 @@
         toast("Início movido e rota recalculada");
       });
     });
-    if (fit) fitAll();
+    updateMe();
+    if (fit) fitFocus();
   }
 
   /* ---------- navegação ---------- */
@@ -939,49 +1116,57 @@
             (cfg.loop ? edge(pen[pen.length - 1], "S", "dur") : 0),
         )
       : null;
-    $("#stats").innerHTML =
-      `<span><b>${okPk}</b>/${pk} pacotes entregues</span>` +
-      (failPk ? `<span><b>${failPk}</b> não entregues</span>` : "") +
-      `<span><b>${pen.length}</b> paradas restantes</span>` +
-      `<span>~<b>${st.km.toFixed(1)} km</b> · <b>${fmtDur(st.sec / 60)}</b> de deslocamento ${S.roads ? "(pelas ruas)" : "(estimativa em linha reta)"}</span>` +
-      (eta ? `<span>fim previsto <b>~${eta}</b></span>` : "");
+    $("#tbDone").textContent = okPk;
+    $("#tbDoneLbl").textContent = failPk
+      ? `entregues · ${failPk} falha${failPk > 1 ? "s" : ""}`
+      : "entregues";
+    $("#tbLeft").textContent = pk - okPk - failPk;
+    $("#tbEta").textContent = eta || "—";
     $("#prog").style.width = (100 * fin.length) / S.order.length + "%";
+    $("#netflag").classList.toggle("hidden", S.roads || S.busy);
     const nFlags = Object.keys(S.flags || {}).filter((id) => !isFin(id)).length;
     $("#warnbox").innerHTML =
       (S.skipped
         ? `<div class="warn">${S.skipped} pacote(s) sem coordenada válida foram ignorados.</div>`
         : "") +
       (nFlags
-        ? `<div class="warn">${nFlags} parada(s) com endereço suspeito (marcadas com ⚠ na lista).</div>`
-        : "");
+        ? `<div class="warn">${nFlags} parada(s) com endereço suspeito (marcadas com ⚠ abaixo).</div>`
+        : "") +
+      `<p class="hint" style="margin:0 0 8px">~${st.km.toFixed(1)} km · ${fmtDur(st.sec / 60)} de deslocamento restantes ${S.roads ? "(pelas ruas)" : "(estimativa em linha reta)"}.</p>`;
+    S._st = st;
   }
   function renderNow() {
     const pen = pending(),
       el = $("#now");
     if (!pen.length) {
       el.innerHTML =
-        '<h2>Rota concluída</h2><p class="meta">Todas as paradas foram marcadas. Veja o resumo do dia mais abaixo.</p>';
+        '<div class="addr">Rota concluída</div><p class="meta">Todas as paradas foram marcadas. Veja o resumo em "Todas as paradas" → Resumo.</p>';
+      $("#btnRe").classList.add("hidden");
       return;
     }
+    $("#btnRe").classList.remove("hidden");
     const id = pen[0],
       s = S.stops[id],
       num = S.order.indexOf(id) + 1;
     const next = pen.slice(1, 3);
     const fl = (S.flags && S.flags[id]) || [];
+    const st = S._st || { km: 0, sec: 0 };
     el.innerHTML = `
-    <h2><span>Agora · parada ${num} de ${S.order.length}</span><span class="pk">${pen.length} restantes</span></h2>
-    <div class="addr">${esc(s.street)}${s.n > 1 ? `<span class="pk">${s.n} pacotes</span>` : ""}${badges(id)}</div>
-    <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}</div>
+    <div class="nowhead"><span><b>Parada ${num}</b> de ${S.order.length}</span><span class="meta">${pen.length} restam · ~${st.km.toFixed(1)} km · ${fmtDur(st.sec / 60)}</span></div>
+    <div class="addr">${esc(s.street)}${badges(id)}</div>
+    <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}${s.n > 1 ? ` · <b>${s.n} pacotes</b>` : " · 1 pacote"}</div>
     ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
-    ${fl.map((m) => `<div class="flag">⚠ ${esc(m)}</div>`).join("")}
+    ${fl.length ? `<div class="flag">⚠ ${esc(fl[0])}</div>` : ""}
     <div class="bigrow">
       <a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar (${navName()})</a>
       <button class="ok" data-act="done" data-id="${esc(id)}">Entregue</button>
+    </div>
+    <div class="acts">
       <button data-act="failmenu" data-id="${esc(id)}">Não entreguei</button>
+      ${contactBtns(s)}
+      ${cfg.nav === "maps" && pen.length > 1 ? `<a class="btn" href="${multiMapsUrl(pen)}" target="_blank" rel="noopener">Próximas ${Math.min(9, pen.length)} no Maps</a>` : ""}
     </div>
     ${S.failFor === id ? `<div class="chips">${REASONS.map((r) => `<button data-act="fail" data-id="${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
-    ${s.phone ? `<div class="acts">${contactBtns(s)}</div>` : ""}
-    ${cfg.nav === "maps" && pen.length > 1 ? `<div class="acts"><a class="btn" href="${multiMapsUrl(pen)}" target="_blank" rel="noopener">Abrir as próximas ${Math.min(9, pen.length)} no Google Maps</a></div>` : ""}
     ${next.length ? `<div class="next"><b>Depois:</b>${next.map((n) => `<div>${S.order.indexOf(n) + 1}. ${esc(S.stops[n].street)} <span class="meta">· ${esc(S.stops[n].bairro)}</span></div>`).join("")}</div>` : ""}`;
   }
   function conBlock(id) {
@@ -1138,6 +1323,8 @@
     $("#cfgAuto").checked = !!cfg.auto;
     $("#cfgBig").checked = !!cfg.big;
     $("#cfgLoop").checked = !!cfg.loop;
+    $("#cfgAwake").checked = !!cfg.awake;
+    $("#cfgMap").value = cfg.map;
     $("#cfgSvc").value = cfg.svc;
     $("#cfgStart").value = cfg.startAt || "";
     document.body.classList.toggle("big", !!cfg.big);
@@ -1157,19 +1344,13 @@
   }
 
   /* ---------- ações ---------- */
-  function select(id, fromMap) {
-    selId = id;
-    render();
-    if (fromMap) {
-      const el = document.querySelector(
-        '.stop[data-id="' + CSS.escape(id) + '"]',
-      );
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-    } else {
-      const s = S.stops[id];
-      map.panTo([s.lat, s.lon]);
-      $("#map").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
+  function select(id) {
+    // toque numa parada da lista: fecha o painel e mostra a parada no mapa
+    closePanel();
+    const st = S.stops[id];
+    map.invalidateSize();
+    map.setView([st.lat, st.lon], 17);
+    if (markers[id]) setTimeout(() => markers[id].openPopup(), 200);
   }
   function markDone(id) {
     S.done[id] = true;
@@ -1194,6 +1375,7 @@
   function afterMark() {
     save();
     render();
+    fitFocus();
     const nx = pending()[0];
     if (cfg.auto && nx) {
       try {
@@ -1286,6 +1468,11 @@
     });
   }
   function reoptRest(msg) {
+    if (S.me && Date.now() - S.me.t < 180000) {
+      S.start = { lat: S.me.lat, lon: S.me.lon };
+      S.lastDone = null;
+      dropStartLegs();
+    }
     work(async () => {
       await prepare();
       toast("Otimizando…");
@@ -1416,14 +1603,15 @@
   $("#btnRe").addEventListener("click", () =>
     reoptRest("Restantes reotimizadas a partir da última entrega"),
   );
-  $("#btnFit").addEventListener("click", () => fitAll());
   $("#btnNew").addEventListener("click", () => {
     if (S && S.busy) return;
     S = null;
     selId = null;
+    store.del("rota:last");
+    closePanel();
+    document.body.classList.remove("app-mode");
     $("#app").classList.add("hidden");
     $("#intro").classList.remove("hidden");
-    $("#sub").classList.remove("hidden");
     $("#file").value = "";
   });
   $("#btnCopy").addEventListener("click", () => {
@@ -1445,36 +1633,47 @@
       toast("Não consegui copiar neste navegador.");
     }
   });
-  $("#btnGps").addEventListener("click", () => {
+  $("#btnGps").addEventListener("click", async () => {
     if (!navigator.geolocation) {
       toast("Este aparelho não tem GPS no navegador.");
       return;
     }
     toast("Buscando sua localização…");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const pt = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-        if (meMk) meMk.remove();
-        meMk = L.marker([pt.lat, pt.lon], {
-          icon: L.divIcon({
-            className: "",
-            html: '<div class="me"></div>',
-            iconSize: [16, 16],
-            iconAnchor: [8, 8],
-          }),
-          interactive: false,
-        }).addTo(map);
-        setStart(pt, "Início = sua localização. Rota recalculada.");
-      },
-      (err) =>
-        toast(
-          err.code === 1
-            ? "Permissão de localização negada."
-            : "Não consegui pegar a localização.",
-        ),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
-    );
+    const me = await getPosOnce(15000);
+    if (!me) {
+      toast(
+        "Não consegui pegar a localização. Confira a permissão do navegador.",
+      );
+      return;
+    }
+    S.me = { lat: me.lat, lon: me.lon, t: Date.now() };
+    updateMe();
+    S.lastDone = null;
+    setStart(me, "Início = sua localização. Rota recalculada.");
   });
+  $("#btnFit").addEventListener("click", () => fitAll());
+  $("#btnFocus").addEventListener("click", () => fitFocus());
+  $("#btnList").addEventListener("click", () => openPanel("list"));
+  $("#btnMenu").addEventListener("click", () => openPanel("list"));
+  $("#btnClose").addEventListener("click", closePanel);
+  document
+    .querySelectorAll(".ptabs [data-tab]")
+    .forEach((b) =>
+      b.addEventListener("click", () => openPanel(b.dataset.tab)),
+    );
+  function openPanel(tab) {
+    $("#panel").classList.remove("hidden");
+    ["list", "rep", "set"].forEach((t) => {
+      $("#tab-" + t).classList.toggle("hidden", t !== tab);
+    });
+    document
+      .querySelectorAll(".ptabs [data-tab]")
+      .forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    $("#panel").scrollTop = 0;
+  }
+  function closePanel() {
+    $("#panel").classList.add("hidden");
+  }
   function delegate(root) {
     root.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-act]");
@@ -1485,7 +1684,7 @@
       if (root.id === "list") {
         const st = e.target.closest(".stop");
         if (st && !e.target.closest("a,details,input,button"))
-          select(st.dataset.id, false);
+          select(st.dataset.id);
       }
     });
   }
@@ -1500,6 +1699,22 @@
   $("#cfgAuto").addEventListener("change", (e) => {
     cfg.auto = e.target.checked;
     saveCfg();
+  });
+  $("#cfgAwake").addEventListener("change", (e) => {
+    cfg.awake = e.target.checked;
+    saveCfg();
+    if (cfg.awake) wake();
+    else if (wl) {
+      try {
+        wl.release();
+      } catch (x) {}
+      wl = null;
+    }
+  });
+  $("#cfgMap").addEventListener("change", (e) => {
+    cfg.map = e.target.value;
+    saveCfg();
+    applyMapTheme();
   });
   $("#cfgBig").addEventListener("change", (e) => {
     cfg.big = e.target.checked;
@@ -1548,4 +1763,25 @@
       navigator.serviceWorker.register("sw.js").catch(() => {}),
     );
   }
+
+  /* ---------- ao abrir: retoma a última rota, se houver ---------- */
+  (function boot() {
+    const last = store.get("rota:last");
+    if (last && last.stops && last.sig && Object.keys(last.stops).length) {
+      try {
+        startSession(
+          {
+            stops: last.stops,
+            skipped: last.skipped || 0,
+            total: last.total || 0,
+          },
+          last.name,
+          true,
+        );
+      } catch (e) {
+        console.error(e);
+        store.del("rota:last");
+      }
+    }
+  })();
 })();

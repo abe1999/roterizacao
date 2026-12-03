@@ -432,7 +432,7 @@
       .map((p) => p.lon.toFixed(6) + "," + p.lat.toFixed(6))
       .join(";");
     const r = await fetch(
-      `${OSRM}/route/v1/driving/${coords}?overview=false&steps=true&geometries=geojson`,
+      `${OSRM}/route/v1/driving/${coords}?overview=false&steps=true&geometries=geojson&continue_straight=false`,
     );
     if (!r.ok) throw new Error("HTTP " + r.status);
     const j = await r.json();

@@ -238,27 +238,12 @@
         if (i !== j) D[i][j] = edge(nodes[i], nodes[j], "dur");
     return D;
   }
-  // Vizinho mais próximo + busca local (2-opt e or-opt) que respeita sentido das ruas (custo assimétrico)
-  function solve(D, n) {
-    let p = [0];
-    const used = new Set([0]);
-    for (let k = 0; k < n; k++) {
-      let c = p[p.length - 1],
-        b = -1,
-        bd = 1e18;
-      for (let j = 1; j <= n; j++)
-        if (!used.has(j) && D[c][j] < bd) {
-          bd = D[c][j];
-          b = j;
-        }
-      p.push(b);
-      used.add(b);
-    }
+  // Busca local a partir de um caminho p (p[0]=início): 2-opt e or-opt, com custo assimétrico (respeita mão única)
+  function improve(D, n, p) {
     let improved = true,
       guard = 0;
     while (improved && guard++ < 80) {
       improved = false;
-      // 2-opt com custo de ida e volta
       for (let i = 1; i <= n - 1 && !improved; i++) {
         let fwd = 0,
           rev = 0;
@@ -291,7 +276,6 @@
           }
         }
       }
-      // or-opt: move trechos de 1 a 3 paradas
       for (let len = 1; len <= 3 && !improved; len++) {
         for (let i = 1; i + len - 1 <= n && !improved; i++) {
           const a = p[i - 1],
@@ -316,12 +300,63 @@
         }
       }
     }
-    return p.slice(1);
+    return p;
   }
-  function optimize(origin, ids) {
+  function pcost(D, p) {
+    let t = 0;
+    for (let i = 0; i < p.length - 1; i++) t += D[p[i]][p[i + 1]];
+    return t;
+  }
+  // Vizinho mais próximo + busca local + "busca local iterada": sacode a melhor rota e tenta de novo por alguns segundos
+  function solve(D, n, ms) {
+    let p = [0];
+    const used = new Set([0]);
+    for (let k = 0; k < n; k++) {
+      let c = p[p.length - 1],
+        b = -1,
+        bd = 1e18;
+      for (let j = 1; j <= n; j++)
+        if (!used.has(j) && D[c][j] < bd) {
+          bd = D[c][j];
+          b = j;
+        }
+      p.push(b);
+      used.add(b);
+    }
+    let best = improve(D, n, p),
+      bc = pcost(D, best);
+    if (n >= 8) {
+      const t0 = Date.now(),
+        lim = ms == null ? 2500 : ms;
+      while (Date.now() - t0 < lim) {
+        // troca de dois trechos (double-bridge) em posições aleatórias
+        let i = 1 + Math.floor(Math.random() * (n - 2)),
+          j = i + 1 + Math.floor(Math.random() * (n - i - 1)),
+          k = j + 1 + Math.floor(Math.random() * (n - j));
+        if (k > n + 1) k = n + 1;
+        const q = best
+          .slice(0, i)
+          .concat(best.slice(j, k), best.slice(i, j), best.slice(k));
+        const r = improve(D, n, q),
+          rc = pcost(D, r);
+        if (rc < bc - 1e-6) {
+          best = r;
+          bc = rc;
+        }
+      }
+    }
+    return best.slice(1);
+  }
+  function optimize(origin, ids, ms) {
     const n = ids.length;
     if (n === 0) return [];
-    return solve(buildD(origin, ids), n).map((i) => ids[i - 1]);
+    return solve(buildD(origin, ids), n, ms).map((i) => ids[i - 1]);
+  }
+  // de onde a rota restante parte: da última entrega marcada, ou do início
+  function curOrigin() {
+    return S.lastDone && S.done[S.lastDone] && S.stops[S.lastDone]
+      ? S.lastDone
+      : "S";
   }
   function pathStats(origin, ids) {
     let sec = 0,
@@ -389,6 +424,60 @@
     return S.roads;
   }
 
+  /* ---------- trajeto pelas ruas (desenho) ---------- */
+  const legKey = (a, b) => a + ">" + b;
+  async function osrmRoute(nodes) {
+    const pts = nodes.map((n) => (n === "S" ? S.start : S.stops[n]));
+    const coords = pts
+      .map((p) => p.lon.toFixed(6) + "," + p.lat.toFixed(6))
+      .join(";");
+    const r = await fetch(
+      `${OSRM}/route/v1/driving/${coords}?overview=false&steps=true&geometries=geojson`,
+    );
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    if (j.code !== "Ok") throw new Error(j.code);
+    return j.routes[0].legs.map((l) => {
+      const g = [];
+      l.steps.forEach((st) =>
+        st.geometry.coordinates.forEach((c) => g.push([c[1], c[0]])),
+      );
+      return g;
+    });
+  }
+  let legTimer = null,
+    legBusy = false;
+  function scheduleLegs() {
+    clearTimeout(legTimer);
+    legTimer = setTimeout(fetchLegs, 700);
+  }
+  async function fetchLegs() {
+    if (!S || !S.roads || legBusy || S.busy) return;
+    const path = [curOrigin()].concat(pending());
+    if (path.length < 2) return;
+    const sig = S.sig;
+    legBusy = true;
+    try {
+      for (let i = 0; i < path.length - 1; i += 39) {
+        const win = path.slice(i, i + 40);
+        let need = false;
+        for (let k = 0; k < win.length - 1; k++)
+          if (!S.legs[legKey(win[k], win[k + 1])]) need = true;
+        if (!need) continue;
+        const legs = await osrmRoute(win);
+        if (!S || S.sig !== sig) break;
+        legs.forEach((g, k) => {
+          S.legs[legKey(win[k], win[k + 1])] = g;
+        });
+        renderMap(false);
+        await sleep(1100);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    legBusy = false;
+  }
+
   /* ---------- arquivo ---------- */
   function loadFile(file) {
     if (!file) return;
@@ -417,6 +506,7 @@
           idx: Object.fromEntries(ids.map((id, i) => [id, i])),
           M: null,
           SV: null,
+          legs: {},
           roads: false,
           busy: false,
           order: [],
@@ -443,7 +533,7 @@
           S.lastDone = sv.lastDone || null;
         } else {
           S.start = cen;
-          S.order = optimize("S", ids);
+          S.order = optimize("S", ids, 0);
         }
         $("#intro").classList.add("hidden");
         $("#app").classList.remove("hidden");
@@ -452,6 +542,8 @@
         work(async () => {
           await prepare();
           if (!restored) {
+            toast("Otimizando…");
+            await sleep(60);
             S.order = optimize("S", S.ids);
             save();
           } else toast("Rota anterior restaurada");
@@ -464,6 +556,10 @@
     fr.readAsArrayBuffer(file);
   }
 
+  function dropStartLegs() {
+    for (const k of Object.keys(S.legs))
+      if (k.startsWith("S>")) delete S.legs[k];
+  }
   async function work(fn, fit) {
     if (S.busy) {
       toast("Aguarde, ainda calculando…");
@@ -509,12 +605,25 @@
     if (!map) initMap();
     map.invalidateSize();
     layer.clearLayers();
-    const route = [[S.start.lat, S.start.lon]].concat(
-      pending().map((i) => [S.stops[i].lat, S.stops[i].lon]),
-    );
-    L.polyline(route, { color: "#1f6feb", weight: 3, opacity: 0.6 }).addTo(
-      layer,
-    );
+    const path = [curOrigin()].concat(pending());
+    for (let k = 0; k < path.length - 1; k++) {
+      const g = S.legs && S.legs[legKey(path[k], path[k + 1])];
+      if (g && g.length > 1)
+        L.polyline(g, { color: "#1f6feb", weight: 4, opacity: 0.8 }).addTo(
+          layer,
+        );
+      else {
+        const pa = path[k] === "S" ? S.start : S.stops[path[k]],
+          pb = S.stops[path[k + 1]];
+        L.polyline(
+          [
+            [pa.lat, pa.lon],
+            [pb.lat, pb.lon],
+          ],
+          { color: "#667085", weight: 2, opacity: 0.6, dashArray: "4 6" },
+        ).addTo(layer);
+      }
+    }
     S.order.forEach((id, idx) => {
       const s = S.stops[id];
       const cls = (S.done[id] ? "done " : "") + (id === selId ? "sel" : "");
@@ -533,8 +642,11 @@
     startMk.on("dragend", () => {
       const ll = startMk.getLatLng();
       S.start = { lat: ll.lat, lon: ll.lng };
+      dropStartLegs();
       work(async () => {
         await prepare();
+        toast("Otimizando…");
+        await sleep(60);
         S.order = doneList().concat(optimize("S", pending()));
         toast("Início movido e rota recalculada");
       });
@@ -546,7 +658,7 @@
   function render(fit) {
     const pen = pending(),
       dn = doneList();
-    const st = pathStats("S", pen);
+    const st = pathStats(curOrigin(), pen);
     const km = st.km;
     const mins = Math.round(st.sec / 60);
     const pk = S.order.reduce((a, i) => a + S.stops[i].n, 0);
@@ -585,6 +697,7 @@
       dn.forEach((id) => (html += card(id, S.order.indexOf(id))));
     }
     $("#list").innerHTML = html;
+    if (S.roads) scheduleLegs();
   }
 
   /* ---------- ações ---------- */
@@ -625,9 +738,12 @@
   }
   function setStart(pt, msg) {
     S.start = pt;
+    dropStartLegs();
     map.panTo([pt.lat, pt.lon]);
     work(async () => {
       await prepare();
+      toast("Otimizando…");
+      await sleep(60);
       S.order = doneList().concat(optimize("S", pending()));
       if (msg) toast(msg);
     });
@@ -655,6 +771,8 @@
       S.done = {};
       S.lastDone = null;
       await prepare();
+      toast("Otimizando…");
+      await sleep(60);
       S.order = optimize("S", S.ids);
       toast("Rota otimizada do zero");
     });
@@ -662,7 +780,9 @@
   $("#btnRe").addEventListener("click", () => {
     work(async () => {
       await prepare();
-      const origin = S.lastDone && S.stops[S.lastDone] ? S.lastDone : "S";
+      toast("Otimizando…");
+      await sleep(60);
+      const origin = curOrigin();
       S.order = doneList().concat(optimize(origin, pending()));
       toast("Restantes reotimizadas a partir da última entrega");
     });

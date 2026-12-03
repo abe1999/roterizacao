@@ -574,6 +574,7 @@
     }
     S.busy = false;
     document.body.classList.remove("busy");
+    S.fitInfo = null;
     save();
     render(fit);
     if (!S.roads)
@@ -688,6 +689,15 @@
           <button class="${d ? "" : "ok"}" data-act="done">${d ? "Desfazer" : "Entregue"}</button>
           ${d ? "" : `<button data-act="up" ${pi === 0 ? "disabled" : ""} aria-label="Subir">↑</button><button data-act="down" ${pi === pen.length - 1 ? "disabled" : ""} aria-label="Descer">↓</button>`}
         </div>
+        ${
+          d
+            ? ""
+            : `<details${S.fitInfo && S.fitInfo.id === id ? " open" : ""}><summary>Ajustar posição</summary>
+          <div class="acts"><button data-act="fit">Melhor encaixe</button>
+            <input type="number" class="posin" min="1" max="${S.order.length}" inputmode="numeric" placeholder="nº"><button data-act="goto">Mover para o nº</button></div>
+          ${S.fitInfo && S.fitInfo.id === id ? `<div class="obs">${esc(S.fitInfo.text)}${S.fitInfo.pos !== null ? ' <button data-act="apply">Aplicar</button>' : ""}</div>` : ""}
+        </details>`
+        }
       </div></div>`;
     };
     let html = "";
@@ -722,6 +732,62 @@
       S.lastDone = id;
     }
     save();
+    render();
+  }
+  function pathSec(o, ids) {
+    let t = 0,
+      c = o;
+    for (const i of ids) {
+      t += edge(c, i, "dur");
+      c = i;
+    }
+    return t;
+  }
+  function bestInsertion(id) {
+    const pen = pending(),
+      o = curOrigin(),
+      rest = pen.filter((x) => x !== id);
+    const cur = pathSec(o, pen);
+    let best = 1e18,
+      bp = 0;
+    for (let pos = 0; pos <= rest.length; pos++) {
+      const c = pathSec(o, rest.slice(0, pos).concat([id], rest.slice(pos)));
+      if (c < best - 1e-9) {
+        best = c;
+        bp = pos;
+      }
+    }
+    return { pos: bp, delta: cur - best, rest, curPos: pen.indexOf(id) };
+  }
+  function placeAt(id, pos) {
+    // pos = índice entre as pendentes
+    const rest = pending().filter((x) => x !== id);
+    pos = Math.max(0, Math.min(pos, rest.length));
+    S.order = doneList().concat(rest.slice(0, pos), [id], rest.slice(pos));
+    save();
+    render();
+  }
+  function showFit(id) {
+    const r = bestInsertion(id),
+      num = (x) => S.order.indexOf(x) + 1;
+    const a = r.pos > 0 ? r.rest[r.pos - 1] : null,
+      b = r.pos < r.rest.length ? r.rest[r.pos] : null;
+    if (r.delta < 20 || r.pos === r.curPos) {
+      S.fitInfo = {
+        id,
+        text: "Já está na melhor posição segundo os dados de ruas do mapa.",
+        pos: null,
+      };
+    } else {
+      const where =
+        (a ? "depois do nº " + num(a) : "no começo") +
+        (b ? ", antes do nº " + num(b) : ", no fim");
+      S.fitInfo = {
+        id,
+        text: `Melhor encaixe: ${where}. Economiza ~${(r.delta / 60).toFixed(1)} min.`,
+        pos: r.pos,
+      };
+    }
     render();
   }
   function move(id, dir) {
@@ -851,7 +917,12 @@
     const id = st.dataset.id,
       b = e.target.closest("button[data-act]");
     if (!b) {
-      if (e.target.closest("a") || e.target.closest("details")) return;
+      if (
+        e.target.closest("a") ||
+        e.target.closest("details") ||
+        e.target.closest("input")
+      )
+        return;
       select(id, false);
       return;
     }
@@ -859,6 +930,27 @@
     if (a === "done") toggleDone(id);
     else if (a === "up") move(id, -1);
     else if (a === "down") move(id, 1);
+    else if (a === "fit") showFit(id);
+    else if (
+      a === "apply" &&
+      S.fitInfo &&
+      S.fitInfo.id === id &&
+      S.fitInfo.pos !== null
+    ) {
+      const p = S.fitInfo.pos;
+      S.fitInfo = null;
+      placeAt(id, p);
+      toast("Parada movida");
+    } else if (a === "goto") {
+      const v = parseInt(st.querySelector(".posin").value, 10);
+      if (!(v >= 1)) {
+        toast("Digite o número da posição.");
+        return;
+      }
+      S.fitInfo = null;
+      placeAt(id, v - 1 - doneList().length);
+      toast("Parada movida para o nº " + v);
+    }
   });
 
   /* ---------- PWA ---------- */

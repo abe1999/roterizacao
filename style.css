@@ -333,3 +333,12 @@ body.busy button {
   opacity: 0.55;
   pointer-events: none;
 }
+.posin {
+  width: 70px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}

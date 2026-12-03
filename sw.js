@@ -1,5 +1,5 @@
 // Service worker: guarda o app para abrir offline e guarda os mapas já vistos.
-const VERSION = "rota-v5";
+const VERSION = "rota-v6";
 const SHELL = [
   "./",
   "index.html",

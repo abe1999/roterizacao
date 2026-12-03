@@ -342,3 +342,189 @@ body.busy button {
   color: var(--ink);
   font: inherit;
 }
+
+/* ---- v2 ---- */
+.card.now {
+  border: 2px solid var(--brand);
+}
+.now h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0 0 6px;
+}
+.now .addr {
+  font-size: 19px;
+}
+.now .bigrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.now .bigrow > * {
+  flex: 1 1 140px;
+  justify-content: center;
+  min-height: 50px;
+  font-size: 16px;
+}
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.chips button {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 5px 10px;
+}
+.next {
+  font-size: 13.5px;
+  color: var(--mute);
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.next div {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.flag {
+  background: var(--warnbg);
+  color: var(--warn);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  margin-top: 6px;
+}
+.zone {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mute);
+  padding: 8px 4px 2px;
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  z-index: 1;
+}
+.zone:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+.set label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.set label.chk {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.set select {
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.cons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 13.5px;
+}
+.cons label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cons input[type="time"] {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.badge {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 12px;
+  margin-left: 6px;
+  font-weight: 600;
+}
+.badge.urg {
+  background: #fde7e9;
+  color: #b42318;
+}
+.badge.win {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.fail .num,
+.stop.failed .num {
+  background: #b42318;
+  color: #fff;
+}
+.rep p {
+  margin: 4px 0;
+}
+.rep table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 8px;
+}
+.rep td,
+.rep th {
+  border-top: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: left;
+}
+body.big {
+  font-size: 18px;
+}
+body.big button,
+body.big .btn {
+  min-height: 52px;
+  font-size: 17px;
+}
+body.big .acts button,
+body.big .acts a {
+  min-height: 46px;
+  font-size: 16px;
+}
+body.big .addr {
+  font-size: 19px;
+}
+body.big .meta,
+body.big .obs {
+  font-size: 15.5px;
+}
+/* marcadores */
+.pin.now {
+  background: #f59f00;
+  color: #1b1f24;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+.pin.fail {
+  background: #b42318;
+}

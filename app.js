@@ -1,5 +1,9 @@
 (function () {
   "use strict";
+  /* ====================================================================
+   Rota de Entregas — roda inteiro no navegador
+   ==================================================================== */
+
   /* ---------- util ---------- */
   const $ = (s) => document.querySelector(s);
   const esc = (s) =>
@@ -36,8 +40,9 @@
     e.textContent = t;
     e.classList.add("on");
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => e.classList.remove("on"), 2200);
+    toast.t = setTimeout(() => e.classList.remove("on"), 2400);
   }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const store = {
     get(k) {
       try {
@@ -51,27 +56,78 @@
         localStorage.setItem(k, JSON.stringify(v));
       } catch (e) {}
     },
+    del(k) {
+      try {
+        localStorage.removeItem(k);
+      } catch (e) {}
+    },
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+  const hhmm = (sec) => {
+    sec = ((Math.round(sec) % 86400) + 86400) % 86400;
+    return (
+      pad(Math.floor(sec / 3600)) + ":" + pad(Math.floor((sec % 3600) / 60))
+    );
+  };
+  function parseHM(v) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || "").trim());
+    return m ? +m[1] * 3600 + +m[2] * 60 : null;
+  }
+  const fmtDur = (min) => {
+    min = Math.round(min);
+    return min >= 60
+      ? Math.floor(min / 60) + "h" + pad(min % 60)
+      : min + " min";
+  };
+  const nowSec = () => {
+    const d = new Date();
+    return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
   };
 
+  /* ---------- ajustes e aprendizado ---------- */
+  const cfg = Object.assign(
+    { nav: "waze", auto: false, big: false, loop: false, svc: 2, startAt: "" },
+    store.get("rota:cfg") || {},
+  );
+  const saveCfg = () => store.set("rota:cfg", cfg);
+  let prefs = store.get("rota:prefs") || {}; // "paradaA>paradaB": quantas vezes você ajustou assim
+  const PREF_BONUS = 150; // segundos "descontados" de um trecho que você já escolheu antes
+  const REASONS = [
+    "Cliente ausente",
+    "Endereço não encontrado",
+    "Recusou",
+    "Local fechado",
+    "Outro",
+  ];
+
   /* ---------- estado ---------- */
-  let S = null; // {sig,stops,ids,idx,M,SV,roads,busy,order,done,start,lastDone,skipped,total}
-  let selId = null;
-  let map = null,
+  let S = null;
+  let selId = null,
+    map = null,
     layer = null,
     startMk = null,
     meMk = null;
 
-  function save() {
-    if (S)
-      store.set("rota:" + S.sig, {
-        order: S.order,
-        done: S.done,
-        start: S.start,
-        lastDone: S.lastDone,
-      });
+  const isFin = (id) => !!(S.done[id] || S.fail[id]);
+  const pending = () => S.order.filter((i) => !isFin(i));
+  const doneList = () => S.order.filter(isFin);
+  function curOrigin() {
+    return S.lastDone && isFin(S.lastDone) && S.stops[S.lastDone]
+      ? S.lastDone
+      : "S";
   }
-  const pending = () => S.order.filter((i) => !S.done[i]);
-  const doneList = () => S.order.filter((i) => S.done[i]);
+  function save() {
+    if (!S) return;
+    store.set("rota:" + S.sig, {
+      order: S.order,
+      done: S.done,
+      fail: S.fail,
+      times: S.times,
+      cons: S.cons,
+      start: S.start,
+      lastDone: S.lastDone,
+    });
+  }
 
   /* ---------- leitura da planilha ---------- */
   function pick(row, names) {
@@ -82,6 +138,7 @@
     }
     return "";
   }
+  const PHONE = /(?:\+?55\s?)?\(?(\d{2})\)?[\s.-]?(9?\d{4})[\s.-]?(\d{4})/;
   function parseRows(rows) {
     const stops = {};
     let skipped = 0,
@@ -112,6 +169,7 @@
         continue;
       }
       const bairro = String(pick(r, ["Bairro", "Neighborhood"]) || "")
+        .replace(/\(.*?\)/g, "")
         .replace(/\s+/g, " ")
         .trim();
       const city = String(pick(r, ["City", "Cidade"]) || "").trim();
@@ -138,12 +196,17 @@
           n: 0,
           obs: [],
           tns: [],
+          phone: "",
         };
       s.lat += lat;
       s.lon += lon;
       s.n++;
       if (obs && !s.obs.includes(obs)) s.obs.push(obs);
       if (tn) s.tns.push(tn);
+      if (!s.phone) {
+        const m = PHONE.exec(obs);
+        if (m) s.phone = "55" + m[1] + m[2] + m[3];
+      }
     }
     for (const k in stops) {
       const s = stops[k];
@@ -152,11 +215,14 @@
     }
     return { stops, skipped, total };
   }
+  function fmtPhone(d) {
+    const x = d.replace(/^55/, "");
+    return `(${x.slice(0, 2)}) ${x.slice(2, x.length - 4)}-${x.slice(-4)}`;
+  }
 
   /* ---------- ruas reais (OSRM) ---------- */
-  // Servidor público de demonstração do OSRM (uso leve). Para crescer, troque por um próprio ou por OpenRouteService.
+  // Servidor público de demonstração (uso leve). Para crescer, troque por um próprio ou por OpenRouteService.
   const OSRM = "https://router.project-osrm.org";
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function osrmTable(src, dst) {
     const coords = src
       .concat(dst)
@@ -185,12 +251,13 @@
     }
     throw last || new Error("falhou");
   }
-  // Matriz completa src x dst, em blocos (o servidor limita ~100 pontos por pedido).
+  // Matriz src x dst em blocos (o servidor limita ~100 pontos por pedido). Guarda também a distância até a rua mais próxima.
   async function fullTable(src, dst, onProg) {
     const cs = src.length <= 10 ? src.length : 49,
       cd = src.length <= 10 ? 98 - src.length : 49;
     const dur = src.map(() => new Array(dst.length)),
-      dist = src.map(() => new Array(dst.length));
+      dist = src.map(() => new Array(dst.length)),
+      snap = new Array(src.length);
     const jobs = [];
     for (let i = 0; i < src.length; i += cs)
       for (let j = 0; j < dst.length; j += cd) jobs.push([i, j]);
@@ -199,7 +266,9 @@
       const sc = src.slice(i, i + cs),
         dc = dst.slice(j, j + cd);
       const res = await osrmTable(sc, dc);
-      for (let a = 0; a < sc.length; a++)
+      for (let a = 0; a < sc.length; a++) {
+        if (j === 0 && res.sources && res.sources[a])
+          snap[i + a] = { d: res.sources[a].distance, n: res.sources[a].name };
         for (let c = 0; c < dc.length; c++) {
           const du = res.durations[a][c],
             di = res.distances ? res.distances[a][c] : null;
@@ -207,13 +276,14 @@
           dur[i + a][j + c] = du == null ? km * 144 + 600 : du;
           dist[i + a][j + c] = di == null ? km * 1000 * 1.3 : di;
         }
+      }
       k++;
       if (onProg) onProg(k, jobs.length);
       if (k < jobs.length) await sleep(1100);
     }
-    return { dur, dist };
+    return { dur, dist, snap };
   }
-  // custo entre dois nós: 'S' = ponto de início; senão id de parada
+  // custo entre dois nós: 'S' = ponto de início; senão id da parada
   function fb(a, b, kind) {
     const km = hav(a, b);
     return kind === "dist" ? km * 1000 : km * 144;
@@ -234,12 +304,21 @@
       n = ids.length;
     const D = Array.from({ length: n + 1 }, () => new Float64Array(n + 1));
     for (let i = 0; i <= n; i++)
-      for (let j = 0; j <= n; j++)
-        if (i !== j) D[i][j] = edge(nodes[i], nodes[j], "dur");
+      for (let j = 0; j <= n; j++) {
+        if (i === j) continue;
+        let v = edge(nodes[i], nodes[j], "dur");
+        if (nodes[i] !== "S" && nodes[j] !== "S") {
+          const pc = prefs[nodes[i] + ">" + nodes[j]];
+          if (pc) v = Math.max(20, v - PREF_BONUS * Math.min(pc, 2));
+        }
+        D[i][j] = v;
+      }
     return D;
   }
-  // Busca local a partir de um caminho p (p[0]=início): 2-opt e or-opt, com custo assimétrico (respeita mão única)
-  function improve(D, n, p) {
+
+  /* ---------- otimização ---------- */
+  // Busca local rápida (2-opt + or-opt) com custo assimétrico (respeita mão única)
+  function improveFast(D, n, p) {
     let improved = true,
       guard = 0;
     while (improved && guard++ < 80) {
@@ -307,8 +386,73 @@
     for (let i = 0; i < p.length - 1; i++) t += D[p[i]][p[i + 1]];
     return t;
   }
-  // Vizinho mais próximo + busca local + "busca local iterada": sacode a melhor rota e tenta de novo por alguns segundos
-  function solve(D, n, ms) {
+  // Custo com restrições: urgência, janelas de horário, tempo parado em cada entrega e volta ao início
+  function genCost(D, p, g) {
+    let t = g.t0,
+      pen = 0,
+      prev = 0;
+    for (let k = 1; k < p.length; k++) {
+      const v = p[k];
+      t += D[prev][v];
+      const c = g.cons[v];
+      if (c) {
+        if (c.after != null && t < c.after) t = c.after;
+        if (c.before != null && t > c.before) pen += (t - c.before) * 20;
+        if (c.urgent) pen += (t - g.t0) * 0.7;
+      }
+      t += g.svc;
+      prev = v;
+    }
+    if (g.loop) t += g.ret[prev];
+    return t - g.t0 + pen;
+  }
+  function improveGen(D, n, p, g) {
+    let cur = genCost(D, p, g),
+      improved = true,
+      guard = 0;
+    while (improved && guard++ < 30) {
+      improved = false;
+      for (let i = 1; i <= n - 1 && !improved; i++)
+        for (let j = i + 1; j <= n; j++) {
+          const q = p.slice();
+          let l = i,
+            r = j;
+          while (l < r) {
+            const t = q[l];
+            q[l] = q[r];
+            q[r] = t;
+            l++;
+            r--;
+          }
+          const c = genCost(D, q, g);
+          if (c < cur - 1e-6) {
+            p = q;
+            cur = c;
+            improved = true;
+            break;
+          }
+        }
+      for (let len = 1; len <= 3 && !improved; len++)
+        for (let i = 1; i + len - 1 <= n && !improved; i++) {
+          const seg = p.slice(i, i + len),
+            rest = p.slice(0, i).concat(p.slice(i + len));
+          for (let pos = 1; pos <= rest.length; pos++) {
+            if (pos === i) continue;
+            const q = rest.slice(0, pos).concat(seg, rest.slice(pos));
+            const c = genCost(D, q, g);
+            if (c < cur - 1e-6) {
+              p = q;
+              cur = c;
+              improved = true;
+              break;
+            }
+          }
+        }
+    }
+    return p;
+  }
+  // Vizinho mais próximo + busca local + "busca local iterada" (sacode a melhor rota e tenta de novo por alguns segundos)
+  function solve(D, n, ms, g) {
     let p = [0];
     const used = new Set([0]);
     for (let k = 0; k < n; k++) {
@@ -323,13 +467,15 @@
       p.push(b);
       used.add(b);
     }
-    let best = improve(D, n, p),
-      bc = pcost(D, best);
+    p = improveFast(D, n, p);
+    const imp = g ? (q) => improveGen(D, n, q, g) : (q) => improveFast(D, n, q);
+    const cost = g ? (q) => genCost(D, q, g) : (q) => pcost(D, q);
+    let best = imp(p),
+      bc = cost(best);
     if (n >= 8) {
       const t0 = Date.now(),
         lim = ms == null ? 2500 : ms;
       while (Date.now() - t0 < lim) {
-        // troca de dois trechos (double-bridge) em posições aleatórias
         let i = 1 + Math.floor(Math.random() * (n - 2)),
           j = i + 1 + Math.floor(Math.random() * (n - i - 1)),
           k = j + 1 + Math.floor(Math.random() * (n - j));
@@ -337,8 +483,8 @@
         const q = best
           .slice(0, i)
           .concat(best.slice(j, k), best.slice(i, j), best.slice(k));
-        const r = improve(D, n, q),
-          rc = pcost(D, r);
+        const r = imp(q),
+          rc = cost(r);
         if (rc < bc - 1e-6) {
           best = r;
           bc = rc;
@@ -347,16 +493,33 @@
     }
     return best.slice(1);
   }
+  function startSec() {
+    const anyFin = S && S.order.some(isFin);
+    if (cfg.startAt && !anyFin) {
+      const v = parseHM(cfg.startAt);
+      if (v != null) return v;
+    }
+    return nowSec();
+  }
   function optimize(origin, ids, ms) {
     const n = ids.length;
     if (n === 0) return [];
-    return solve(buildD(origin, ids), n, ms).map((i) => ids[i - 1]);
-  }
-  // de onde a rota restante parte: da última entrega marcada, ou do início
-  function curOrigin() {
-    return S.lastDone && S.done[S.lastDone] && S.stops[S.lastDone]
-      ? S.lastDone
-      : "S";
+    const D = buildD(origin, ids);
+    const cons = [null].concat(ids.map((id) => S.cons[id] || null));
+    const has = cons.some(
+      (c) => c && (c.urgent || c.after != null || c.before != null),
+    );
+    let g = null;
+    if (has || cfg.loop) {
+      g = {
+        cons,
+        t0: startSec(),
+        svc: Math.max(0, cfg.svc) * 60,
+        loop: !!cfg.loop,
+        ret: [0].concat(ids.map((id) => edge(id, "S", "dur"))),
+      };
+    }
+    return solve(D, n, ms, g).map((i) => ids[i - 1]);
   }
   function pathStats(origin, ids) {
     let sec = 0,
@@ -369,12 +532,15 @@
     }
     return { sec, km: m / 1000 };
   }
+  const pathSec = (o, ids) => pathStats(o, ids).sec;
+
   async function ensureMatrix(force) {
     if (S.M && !force) return true;
     const mk = "rotaM:" + S.sig,
       c = store.get(mk);
     if (c && c.dur && c.dur.length === S.ids.length) {
       S.M = c;
+      S.snap = c.snap || null;
       return true;
     }
     const pts = S.ids.map((i) => S.stops[i]);
@@ -387,7 +553,8 @@
         m.dist[i][i] = 0;
       }
       const r = (x) => x.map((row) => row.map((v) => Math.round(v)));
-      S.M = { dur: r(m.dur), dist: r(m.dist) };
+      S.M = { dur: r(m.dur), dist: r(m.dist), snap: m.snap };
+      S.snap = m.snap;
       store.set(mk, S.M);
       return true;
     } catch (e) {
@@ -417,11 +584,57 @@
     }
   }
   async function prepare() {
-    // garante dados de ruas; devolve se está usando ruas reais
     const ok = await ensureMatrix();
     const ok2 = ok ? await ensureSV() : false;
     S.roads = ok && ok2;
+    if (S.roads) computeFlags();
     return S.roads;
+  }
+
+  /* ---------- alertas de endereço ---------- */
+  function median(a) {
+    const b = a.slice().sort((x, y) => x - y);
+    return b.length ? b[Math.floor(b.length / 2)] : 0;
+  }
+  function computeFlags() {
+    const f = {};
+    const ids = S.ids;
+    const mid = {
+      lat: median(ids.map((i) => S.stops[i].lat)),
+      lon: median(ids.map((i) => S.stops[i].lon)),
+    };
+    const byB = {};
+    ids.forEach((i) => {
+      const b = norm(S.stops[i].bairro);
+      if (b) (byB[b] = byB[b] || []).push(i);
+    });
+    const bMid = {};
+    for (const b in byB)
+      if (byB[b].length >= 4)
+        bMid[b] = {
+          lat: median(byB[b].map((i) => S.stops[i].lat)),
+          lon: median(byB[b].map((i) => S.stops[i].lon)),
+        };
+    ids.forEach((id, k) => {
+      const s = S.stops[id],
+        msgs = [];
+      const sn = S.snap && S.snap[k];
+      if (sn && typeof sn.d === "number" && sn.d > 120)
+        msgs.push(
+          `O ponto fica a ${Math.round(sn.d)} m da rua mais próxima no mapa. Confira o endereço.`,
+        );
+      const b = norm(s.bairro);
+      if (bMid[b] && hav(s, bMid[b]) > 2.5)
+        msgs.push(
+          `Longe do restante do bairro ${s.bairro} (${hav(s, bMid[b]).toFixed(1)} km). Confira o endereço.`,
+        );
+      else if (hav(s, mid) > 6)
+        msgs.push(
+          `Muito longe do centro da rota (${hav(s, mid).toFixed(1)} km). Confira o endereço.`,
+        );
+      if (msgs.length) f[id] = msgs;
+    });
+    S.flags = f;
   }
 
   /* ---------- trajeto pelas ruas (desenho) ---------- */
@@ -506,15 +719,22 @@
           idx: Object.fromEntries(ids.map((id, i) => [id, i])),
           M: null,
           SV: null,
+          snap: null,
+          flags: {},
           legs: {},
           roads: false,
           busy: false,
           order: [],
           done: {},
+          fail: {},
+          times: {},
+          cons: {},
           start: null,
           lastDone: null,
           skipped: res.skipped,
           total: res.total,
+          failFor: null,
+          fitInfo: null,
         };
         const cen = {
           lat: ids.reduce((a, i) => a + res.stops[i].lat, 0) / ids.length,
@@ -529,6 +749,9 @@
         if (restored) {
           S.order = sv.order;
           S.done = sv.done || {};
+          S.fail = sv.fail || {};
+          S.times = sv.times || {};
+          S.cons = sv.cons || {};
           S.start = sv.start || cen;
           S.lastDone = sv.lastDone || null;
         } else {
@@ -537,8 +760,8 @@
         }
         $("#intro").classList.add("hidden");
         $("#app").classList.remove("hidden");
+        $("#sub").classList.add("hidden");
         render(true);
-        // calcula com ruas reais em seguida
         work(async () => {
           await prepare();
           if (!restored) {
@@ -555,7 +778,6 @@
     };
     fr.readAsArrayBuffer(file);
   }
-
   function dropStartLegs() {
     for (const k of Object.keys(S.legs))
       if (k.startsWith("S>")) delete S.legs[k];
@@ -625,12 +847,21 @@
         ).addTo(layer);
       }
     }
+    const cur = pending()[0];
     S.order.forEach((id, idx) => {
       const s = S.stops[id];
-      const cls = (S.done[id] ? "done " : "") + (id === selId ? "sel" : "");
+      const cls =
+        (S.done[id]
+          ? "done "
+          : S.fail[id]
+            ? "fail "
+            : id === cur
+              ? "now "
+              : "") + (id === selId ? "sel" : "");
+      const sz = id === cur ? 32 : 26;
       L.marker([s.lat, s.lon], {
-        icon: pinIcon(idx + 1, cls, 26),
-        zIndexOffset: id === selId ? 1000 : 0,
+        icon: pinIcon(idx + 1, cls, sz),
+        zIndexOffset: id === cur ? 1200 : id === selId ? 1000 : 0,
       })
         .on("click", () => select(id, true))
         .addTo(layer);
@@ -648,65 +879,280 @@
         await prepare();
         toast("Otimizando…");
         await sleep(60);
-        S.order = doneList().concat(optimize("S", pending()));
+        S.order = doneList().concat(optimize(curOrigin(), pending()));
         toast("Início movido e rota recalculada");
       });
     });
     if (fit) fitAll();
   }
 
-  /* ---------- lista ---------- */
-  function render(fit) {
+  /* ---------- navegação ---------- */
+  const wazeUrl = (s) =>
+    `https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`;
+  const mapsUrl = (s) =>
+    `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving`;
+  const navUrl = (s) => (cfg.nav === "maps" ? mapsUrl(s) : wazeUrl(s));
+  const navName = () => (cfg.nav === "maps" ? "Google Maps" : "Waze");
+  function multiMapsUrl(ids) {
+    const pts = ids.slice(0, 9).map((i) => S.stops[i]);
+    const last = pts[pts.length - 1],
+      mid = pts
+        .slice(0, -1)
+        .map((p) => p.lat + "," + p.lon)
+        .join("|");
+    return (
+      `https://www.google.com/maps/dir/?api=1&destination=${last.lat},${last.lon}&travelmode=driving` +
+      (mid ? `&waypoints=${encodeURIComponent(mid)}` : "")
+    );
+  }
+  function contactBtns(s) {
+    if (!s.phone) return "";
+    return `<a class="btn" href="tel:+${s.phone}">Ligar ${esc(fmtPhone(s.phone))}</a><a class="btn" href="https://wa.me/${s.phone}" target="_blank" rel="noopener">WhatsApp</a>`;
+  }
+  function badges(id) {
+    const c = S.cons[id];
+    if (!c) return "";
+    let h = "";
+    if (c.urgent) h += '<span class="badge urg">URGENTE</span>';
+    if (c.after != null || c.before != null)
+      h += `<span class="badge win">${c.after != null ? "a partir de " + hhmm(c.after) : ""}${c.after != null && c.before != null ? " · " : ""}${c.before != null ? "até " + hhmm(c.before) : ""}</span>`;
+    return h;
+  }
+
+  /* ---------- desenho da tela ---------- */
+  function renderStats() {
     const pen = pending(),
-      dn = doneList();
+      fin = doneList();
     const st = pathStats(curOrigin(), pen);
-    const km = st.km;
-    const mins = Math.round(st.sec / 60);
-    const pk = S.order.reduce((a, i) => a + S.stops[i].n, 0);
+    const okPk = S.ids.reduce((a, i) => a + (S.done[i] ? S.stops[i].n : 0), 0);
+    const failPk = S.ids.reduce(
+      (a, i) => a + (S.fail[i] ? S.stops[i].n : 0),
+      0,
+    );
+    const pk = S.ids.reduce((a, i) => a + S.stops[i].n, 0);
+    const svc = Math.max(0, cfg.svc) * 60 * pen.length;
+    const eta = pen.length
+      ? hhmm(
+          nowSec() +
+            st.sec +
+            svc +
+            (cfg.loop ? edge(pen[pen.length - 1], "S", "dur") : 0),
+        )
+      : null;
     $("#stats").innerHTML =
-      `<span><b>${pk}</b> pacotes</span><span><b>${S.order.length}</b> paradas</span><span><b>${dn.length}</b> entregues</span><span>~<b>${km.toFixed(1)} km</b> · <b>${mins >= 60 ? Math.floor(mins / 60) + "h" + String(mins % 60).padStart(2, "0") : mins + " min"}</b> só de deslocamento ${S.roads ? "(pelas ruas)" : "(estimativa em linha reta)"}</span>`;
-    $("#prog").style.width = (100 * dn.length) / S.order.length + "%";
-    $("#warnbox").innerHTML = S.skipped
-      ? `<div class="warn">${S.skipped} pacote(s) sem coordenada válida foram ignorados.</div>`
-      : "";
-    renderMap(fit);
-    const card = (id, idx) => {
-      const s = S.stops[id],
-        d = !!S.done[id],
-        pi = pen.indexOf(id);
-      const gm = `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving`;
-      const wz = `https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`;
-      return `<div class="stop${d ? " done" : ""}${id === selId ? " sel" : ""}" data-id="${esc(id)}">
-      <div class="num">${idx + 1}</div>
-      <div class="body">
-        <div class="addr">${esc(s.street)}${s.n > 1 ? `<span class="pk">${s.n} pacotes</span>` : ""}</div>
-        <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}</div>
-        ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
-        <details><summary>Códigos (${s.tns.length})</summary><div class="tn">${s.tns.map(esc).join("<br>")}</div></details>
-        <div class="acts">
-          <a class="btn" href="${wz}" target="_blank" rel="noopener">Waze</a>
-          <a class="btn" href="${gm}" target="_blank" rel="noopener">Google Maps</a>
-          <button class="${d ? "" : "ok"}" data-act="done">${d ? "Desfazer" : "Entregue"}</button>
-          ${d ? "" : `<button data-act="up" ${pi === 0 ? "disabled" : ""} aria-label="Subir">↑</button><button data-act="down" ${pi === pen.length - 1 ? "disabled" : ""} aria-label="Descer">↓</button>`}
-        </div>
+      `<span><b>${okPk}</b>/${pk} pacotes entregues</span>` +
+      (failPk ? `<span><b>${failPk}</b> não entregues</span>` : "") +
+      `<span><b>${pen.length}</b> paradas restantes</span>` +
+      `<span>~<b>${st.km.toFixed(1)} km</b> · <b>${fmtDur(st.sec / 60)}</b> de deslocamento ${S.roads ? "(pelas ruas)" : "(estimativa em linha reta)"}</span>` +
+      (eta ? `<span>fim previsto <b>~${eta}</b></span>` : "");
+    $("#prog").style.width = (100 * fin.length) / S.order.length + "%";
+    const nFlags = Object.keys(S.flags || {}).filter((id) => !isFin(id)).length;
+    $("#warnbox").innerHTML =
+      (S.skipped
+        ? `<div class="warn">${S.skipped} pacote(s) sem coordenada válida foram ignorados.</div>`
+        : "") +
+      (nFlags
+        ? `<div class="warn">${nFlags} parada(s) com endereço suspeito (marcadas com ⚠ na lista).</div>`
+        : "");
+  }
+  function renderNow() {
+    const pen = pending(),
+      el = $("#now");
+    if (!pen.length) {
+      el.innerHTML =
+        '<h2>Rota concluída</h2><p class="meta">Todas as paradas foram marcadas. Veja o resumo do dia mais abaixo.</p>';
+      return;
+    }
+    const id = pen[0],
+      s = S.stops[id],
+      num = S.order.indexOf(id) + 1;
+    const next = pen.slice(1, 3);
+    const fl = (S.flags && S.flags[id]) || [];
+    el.innerHTML = `
+    <h2><span>Agora · parada ${num} de ${S.order.length}</span><span class="pk">${pen.length} restantes</span></h2>
+    <div class="addr">${esc(s.street)}${s.n > 1 ? `<span class="pk">${s.n} pacotes</span>` : ""}${badges(id)}</div>
+    <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}</div>
+    ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
+    ${fl.map((m) => `<div class="flag">⚠ ${esc(m)}</div>`).join("")}
+    <div class="bigrow">
+      <a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar (${navName()})</a>
+      <button class="ok" data-act="done" data-id="${esc(id)}">Entregue</button>
+      <button data-act="failmenu" data-id="${esc(id)}">Não entreguei</button>
+    </div>
+    ${S.failFor === id ? `<div class="chips">${REASONS.map((r) => `<button data-act="fail" data-id="${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
+    ${s.phone ? `<div class="acts">${contactBtns(s)}</div>` : ""}
+    ${cfg.nav === "maps" && pen.length > 1 ? `<div class="acts"><a class="btn" href="${multiMapsUrl(pen)}" target="_blank" rel="noopener">Abrir as próximas ${Math.min(9, pen.length)} no Google Maps</a></div>` : ""}
+    ${next.length ? `<div class="next"><b>Depois:</b>${next.map((n) => `<div>${S.order.indexOf(n) + 1}. ${esc(S.stops[n].street)} <span class="meta">· ${esc(S.stops[n].bairro)}</span></div>`).join("")}</div>` : ""}`;
+  }
+  function conBlock(id) {
+    const c = S.cons[id] || {};
+    return `<div class="cons">
+    <label><input type="checkbox" data-con="urgent" ${c.urgent ? "checked" : ""}> Urgente</label>
+    <label>Depois das <input type="time" data-con="after" value="${c.after != null ? hhmm(c.after) : ""}"></label>
+    <label>Até <input type="time" data-con="before" value="${c.before != null ? hhmm(c.before) : ""}"></label>
+    <button data-act="savecon" data-id="${esc(id)}">Salvar e reotimizar</button></div>`;
+  }
+  function stopCard(id, idx, pen) {
+    const s = S.stops[id],
+      d = !!S.done[id],
+      f = S.fail[id],
+      fin = d || !!f,
+      pi = pen.indexOf(id);
+    const fl = (S.flags && S.flags[id]) || [];
+    const fi = S.fitInfo && S.fitInfo.id === id;
+    return `<div class="stop${d ? " done" : ""}${f ? " done failed" : ""}${id === selId ? " sel" : ""}" data-id="${esc(id)}">
+    <div class="num">${idx + 1}</div>
+    <div class="body">
+      <div class="addr">${esc(s.street)}${s.n > 1 ? `<span class="pk">${s.n} pacotes</span>` : ""}${badges(id)}</div>
+      <div class="meta">${esc(s.bairro)}${s.zip ? " · " + esc(s.zip) : ""}${f ? " · <b>" + esc(f) + "</b>" : ""}</div>
+      ${s.obs.length ? `<div class="obs">${s.obs.map(esc).join(" | ")}</div>` : ""}
+      ${fin ? "" : fl.map((m) => `<div class="flag">⚠ ${esc(m)}</div>`).join("")}
+      <div class="acts">
+        <a class="btn" href="${navUrl(s)}" target="_blank" rel="noopener">${navName()}</a>
         ${
-          d
-            ? ""
-            : `<details${S.fitInfo && S.fitInfo.id === id ? " open" : ""}><summary>Ajustar posição</summary>
-          <div class="acts"><button data-act="fit">Melhor encaixe</button>
-            <input type="number" class="posin" min="1" max="${S.order.length}" inputmode="numeric" placeholder="nº"><button data-act="goto">Mover para o nº</button></div>
-          ${S.fitInfo && S.fitInfo.id === id ? `<div class="obs">${esc(S.fitInfo.text)}${S.fitInfo.pos !== null ? ' <button data-act="apply">Aplicar</button>' : ""}</div>` : ""}
-        </details>`
+          fin
+            ? `<button data-act="${d ? "done" : "retry"}" data-id="${esc(id)}">${d ? "Desfazer" : "Tentar de novo"}</button>`
+            : `<button class="ok" data-act="done" data-id="${esc(id)}">Entregue</button>
+                <button data-act="failmenu" data-id="${esc(id)}">Não entreguei</button>
+                <button data-act="up" data-id="${esc(id)}" ${pi === 0 ? "disabled" : ""} aria-label="Subir">↑</button><button data-act="down" data-id="${esc(id)}" ${pi === pen.length - 1 ? "disabled" : ""} aria-label="Descer">↓</button>`
         }
-      </div></div>`;
-    };
-    let html = "";
-    pen.forEach((id) => (html += card(id, S.order.indexOf(id))));
-    if (dn.length) {
-      html += `<div class="sep">Entregues (${dn.length})</div>`;
-      dn.forEach((id) => (html += card(id, S.order.indexOf(id))));
+      </div>
+      ${S.failFor === id && !fin ? `<div class="chips">${REASONS.map((r) => `<button data-act="fail" data-id="${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
+      ${s.phone ? `<div class="acts">${contactBtns(s)}</div>` : ""}
+      <details><summary>Códigos (${s.tns.length})</summary><div class="tn">${s.tns.map(esc).join("<br>")}</div></details>
+      ${
+        fin
+          ? ""
+          : `<details${fi || S.cons[id] ? " open" : ""}><summary>Ajustar posição e horário</summary>
+        <div class="acts"><button data-act="fit" data-id="${esc(id)}">Melhor encaixe</button>
+          <input type="number" class="posin" min="1" max="${S.order.length}" inputmode="numeric" placeholder="nº"><button data-act="goto" data-id="${esc(id)}">Mover para o nº</button></div>
+        ${fi ? `<div class="obs">${esc(S.fitInfo.text)}${S.fitInfo.pos !== null ? ` <button data-act="apply" data-id="${esc(id)}">Aplicar</button>` : ""}</div>` : ""}
+        ${conBlock(id)}
+      </details>`
+      }
+    </div></div>`;
+  }
+  function renderList() {
+    const pen = pending(),
+      fin = doneList();
+    let html = "",
+      lastB = null;
+    pen.forEach((id) => {
+      const s = S.stops[id],
+        b = norm(s.bairro);
+      if (b !== lastB) {
+        let k = 0;
+        for (
+          let i = pen.indexOf(id);
+          i < pen.length && norm(S.stops[pen[i]].bairro) === b;
+          i++
+        )
+          k++;
+        html += `<div class="zone">${esc(s.bairro || "Sem bairro")} · ${k} ${k > 1 ? "paradas" : "parada"}</div>`;
+        lastB = b;
+      }
+      html += stopCard(id, S.order.indexOf(id), pen);
+    });
+    const ok = fin.filter((i) => S.done[i]),
+      bad = fin.filter((i) => S.fail[i]);
+    if (ok.length) {
+      html += `<div class="sep">Entregues (${ok.length})</div>`;
+      ok.forEach((id) => (html += stopCard(id, S.order.indexOf(id), pen)));
+    }
+    if (bad.length) {
+      html += `<div class="sep">Não entregues (${bad.length})</div>`;
+      bad.forEach((id) => (html += stopCard(id, S.order.indexOf(id), pen)));
     }
     $("#list").innerHTML = html;
+  }
+  function dayStats() {
+    const okIds = S.ids.filter((i) => S.done[i]),
+      badIds = S.ids.filter((i) => S.fail[i]);
+    const pk = (a) => a.reduce((t, i) => t + S.stops[i].n, 0);
+    const reasons = {};
+    badIds.forEach((i) => {
+      reasons[S.fail[i]] = (reasons[S.fail[i]] || 0) + S.stops[i].n;
+    });
+    const ts = Object.values(S.times)
+      .filter(Boolean)
+      .sort((a, b) => a - b);
+    let mins = null,
+      first = null,
+      last = null;
+    if (ts.length >= 2) {
+      first = ts[0];
+      last = ts[ts.length - 1];
+      mins = (last - first) / 60000;
+    }
+    const hist = store.get("rota:hist") || [];
+    return {
+      okPk: pk(okIds),
+      okStops: okIds.length,
+      badPk: pk(badIds),
+      reasons,
+      mins,
+      first,
+      last,
+      hist,
+    };
+  }
+  function reportText() {
+    const d = dayStats(),
+      dt = new Date().toLocaleDateString("pt-BR");
+    let t = `Resumo da rota — ${dt}\nEntregues: ${d.okPk} pacotes (${d.okStops} paradas)\n`;
+    t += `Não entregues: ${d.badPk} pacotes`;
+    const rs = Object.entries(d.reasons);
+    if (rs.length) t += " — " + rs.map(([r, n]) => `${r}: ${n}`).join("; ");
+    if (d.mins != null) {
+      t += `\nTempo entre a 1ª e a última marcação: ${fmtDur(d.mins)} (${hhmm(d.first / 1000 - new Date(d.first).getTimezoneOffset() * 60)} às ${hhmm(d.last / 1000 - new Date(d.last).getTimezoneOffset() * 60)})`;
+      if (d.mins >= 10)
+        t += ` · ${(d.okStops / (d.mins / 60)).toFixed(1)} paradas/hora`;
+    }
+    return t;
+  }
+  function renderReport() {
+    const d = dayStats(),
+      el = $("#report");
+    const rs = Object.entries(d.reasons);
+    el.className = "card rep";
+    el.innerHTML = `<h2>Resumo do dia</h2>
+    <p><b>${d.okPk}</b> pacotes entregues em <b>${d.okStops}</b> paradas${d.badPk ? ` · <b>${d.badPk}</b> não entregues` : ""}</p>
+    ${rs.length ? `<p class="meta">${rs.map(([r, n]) => esc(r) + ": " + n).join(" · ")}</p>` : ""}
+    ${d.mins != null ? `<p class="meta">Tempo entre a primeira e a última marcação: ${fmtDur(d.mins)}${d.mins >= 10 ? ` · ${(d.okStops / (d.mins / 60)).toFixed(1)} paradas/hora` : ""}</p>` : '<p class="meta">Marque as entregas para ver tempo e ritmo.</p>'}
+    <div class="row" style="margin-top:8px"><button data-act="copyrep">Copiar resumo</button><button data-act="endday">Encerrar dia (guardar no histórico)</button></div>
+    ${
+      d.hist.length
+        ? `<table><tr><th>Dia</th><th>Entregues</th><th>Não entreg.</th><th>Tempo</th></tr>${d.hist
+            .slice(-7)
+            .reverse()
+            .map(
+              (h) =>
+                `<tr><td>${esc(h.date)}</td><td>${h.ok}</td><td>${h.fail}</td><td>${h.min != null ? fmtDur(h.min) : "—"}</td></tr>`,
+            )
+            .join("")}</table>`
+        : ""
+    }`;
+  }
+  function renderSettings() {
+    $("#cfgNav").value = cfg.nav;
+    $("#cfgAuto").checked = !!cfg.auto;
+    $("#cfgBig").checked = !!cfg.big;
+    $("#cfgLoop").checked = !!cfg.loop;
+    $("#cfgSvc").value = cfg.svc;
+    $("#cfgStart").value = cfg.startAt || "";
+    document.body.classList.toggle("big", !!cfg.big);
+    const n = Object.keys(prefs).length;
+    $("#prefInfo").textContent = n
+      ? `${n} ajuste(s) de ordem guardados, usados para sugerir rotas melhores com os mesmos endereços.`
+      : "Nenhum ajuste guardado ainda. Quando você mover uma parada na mão, o app aprende.";
+  }
+  function render(fit) {
+    renderStats();
+    renderNow();
+    renderMap(fit);
+    renderList();
+    renderReport();
+    renderSettings();
     if (S.roads) scheduleLegs();
   }
 
@@ -725,23 +1171,47 @@
       $("#map").scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }
-  function toggleDone(id) {
-    if (S.done[id]) delete S.done[id];
-    else {
-      S.done[id] = true;
-      S.lastDone = id;
-    }
+  function markDone(id) {
+    S.done[id] = true;
+    delete S.fail[id];
+    S.times[id] = Date.now();
+    S.lastDone = id;
+    S.failFor = null;
+  }
+  function markFail(id, reason) {
+    S.fail[id] = reason;
+    delete S.done[id];
+    S.times[id] = Date.now();
+    S.lastDone = id;
+    S.failFor = null;
+  }
+  function undo(id) {
+    delete S.done[id];
+    delete S.fail[id];
+    delete S.times[id];
+    if (S.lastDone === id) S.lastDone = null;
+  }
+  function afterMark() {
     save();
     render();
-  }
-  function pathSec(o, ids) {
-    let t = 0,
-      c = o;
-    for (const i of ids) {
-      t += edge(c, i, "dur");
-      c = i;
+    const nx = pending()[0];
+    if (cfg.auto && nx) {
+      try {
+        window.open(navUrl(S.stops[nx]), "_blank");
+      } catch (e) {}
     }
-    return t;
+  }
+  function bump(k) {
+    prefs[k] = Math.min(3, (prefs[k] || 0) + 1);
+    store.set("rota:prefs", prefs);
+  }
+  function learn(id) {
+    const pen = pending(),
+      i = pen.indexOf(id);
+    if (i < 0) return;
+    if (i > 0) bump(pen[i - 1] + ">" + id);
+    if (i < pen.length - 1) bump(id + ">" + pen[i + 1]);
+    toast("Parada movida. Guardei esse ajuste para as próximas rotas.");
   }
   function bestInsertion(id) {
     const pen = pending(),
@@ -760,25 +1230,25 @@
     return { pos: bp, delta: cur - best, rest, curPos: pen.indexOf(id) };
   }
   function placeAt(id, pos) {
-    // pos = índice entre as pendentes
     const rest = pending().filter((x) => x !== id);
     pos = Math.max(0, Math.min(pos, rest.length));
     S.order = doneList().concat(rest.slice(0, pos), [id], rest.slice(pos));
     save();
     render();
+    learn(id);
   }
   function showFit(id) {
     const r = bestInsertion(id),
       num = (x) => S.order.indexOf(x) + 1;
     const a = r.pos > 0 ? r.rest[r.pos - 1] : null,
       b = r.pos < r.rest.length ? r.rest[r.pos] : null;
-    if (r.delta < 20 || r.pos === r.curPos) {
+    if (r.delta < 20 || r.pos === r.curPos)
       S.fitInfo = {
         id,
         text: "Já está na melhor posição segundo os dados de ruas do mapa.",
         pos: null,
       };
-    } else {
+    else {
       const where =
         (a ? "depois do nº " + num(a) : "no começo") +
         (b ? ", antes do nº " + num(b) : ", no fim");
@@ -801,6 +1271,7 @@
     S.order = doneList().concat(pen);
     save();
     render();
+    learn(id);
   }
   function setStart(pt, msg) {
     S.start = pt;
@@ -810,9 +1281,93 @@
       await prepare();
       toast("Otimizando…");
       await sleep(60);
-      S.order = doneList().concat(optimize("S", pending()));
+      S.order = doneList().concat(optimize(curOrigin(), pending()));
       if (msg) toast(msg);
     });
+  }
+  function reoptRest(msg) {
+    work(async () => {
+      await prepare();
+      toast("Otimizando…");
+      await sleep(60);
+      S.order = doneList().concat(optimize(curOrigin(), pending()));
+      if (msg) toast(msg);
+    });
+  }
+  function act(a, id, el) {
+    if (a === "done") {
+      if (S.done[id]) undo(id);
+      else markDone(id);
+      afterMark();
+    } else if (a === "retry") {
+      undo(id);
+      save();
+      render();
+    } else if (a === "failmenu") {
+      S.failFor = S.failFor === id ? null : id;
+      render();
+    } else if (a === "fail") {
+      markFail(id, el.dataset.reason);
+      afterMark();
+    } else if (a === "up") move(id, -1);
+    else if (a === "down") move(id, 1);
+    else if (a === "fit") showFit(id);
+    else if (
+      a === "apply" &&
+      S.fitInfo &&
+      S.fitInfo.id === id &&
+      S.fitInfo.pos !== null
+    ) {
+      const p = S.fitInfo.pos;
+      S.fitInfo = null;
+      placeAt(id, p);
+    } else if (a === "goto") {
+      const st = el.closest(".stop"),
+        v = parseInt(st.querySelector(".posin").value, 10);
+      if (!(v >= 1)) {
+        toast("Digite o número da posição.");
+        return;
+      }
+      S.fitInfo = null;
+      placeAt(id, v - 1 - doneList().length);
+    } else if (a === "savecon") {
+      const st = el.closest(".stop"),
+        g = (k) => st.querySelector('[data-con="' + k + '"]');
+      const c = {
+        urgent: g("urgent").checked,
+        after: parseHM(g("after").value),
+        before: parseHM(g("before").value),
+      };
+      if (!c.urgent && c.after == null && c.before == null) delete S.cons[id];
+      else S.cons[id] = c;
+      reoptRest("Restrição salva e rota recalculada");
+    } else if (a === "copyrep") {
+      const t = reportText();
+      try {
+        navigator.clipboard.writeText(t).then(
+          () => toast("Resumo copiado."),
+          () => toast("Não consegui copiar neste navegador."),
+        );
+      } catch (e) {
+        toast("Não consegui copiar neste navegador.");
+      }
+    } else if (a === "endday") {
+      const d = dayStats(),
+        h = store.get("rota:hist") || [];
+      const date = new Date().toLocaleDateString("pt-BR");
+      const rec = {
+        date,
+        ok: d.okPk,
+        fail: d.badPk,
+        min: d.mins != null ? Math.round(d.mins) : null,
+      };
+      const i = h.findIndex((x) => x.date === date);
+      if (i >= 0) h[i] = rec;
+      else h.push(rec);
+      store.set("rota:hist", h.slice(-30));
+      toast("Dia guardado no histórico.");
+      renderReport();
+    }
   }
 
   /* ---------- eventos ---------- */
@@ -832,27 +1387,35 @@
   );
   drop.addEventListener("drop", (e) => loadFile(e.dataTransfer.files[0]));
 
+  let confirmReset = null;
   $("#btnOpt").addEventListener("click", () => {
+    const b = $("#btnOpt");
+    if (S.order.some(isFin) && !confirmReset) {
+      b.textContent = "Confirmar: apaga as marcações";
+      confirmReset = setTimeout(() => {
+        b.textContent = "Refazer do zero";
+        confirmReset = null;
+      }, 4000);
+      return;
+    }
+    clearTimeout(confirmReset);
+    confirmReset = null;
+    b.textContent = "Refazer do zero";
     work(async () => {
       S.done = {};
+      S.fail = {};
+      S.times = {};
       S.lastDone = null;
       await prepare();
       toast("Otimizando…");
       await sleep(60);
       S.order = optimize("S", S.ids);
-      toast("Rota otimizada do zero");
+      toast("Rota refeita do zero");
     });
   });
-  $("#btnRe").addEventListener("click", () => {
-    work(async () => {
-      await prepare();
-      toast("Otimizando…");
-      await sleep(60);
-      const origin = curOrigin();
-      S.order = doneList().concat(optimize(origin, pending()));
-      toast("Restantes reotimizadas a partir da última entrega");
-    });
-  });
+  $("#btnRe").addEventListener("click", () =>
+    reoptRest("Restantes reotimizadas a partir da última entrega"),
+  );
   $("#btnFit").addEventListener("click", () => fitAll());
   $("#btnNew").addEventListener("click", () => {
     if (S && S.busy) return;
@@ -860,6 +1423,7 @@
     selId = null;
     $("#app").classList.add("hidden");
     $("#intro").classList.remove("hidden");
+    $("#sub").classList.remove("hidden");
     $("#file").value = "";
   });
   $("#btnCopy").addEventListener("click", () => {
@@ -911,47 +1475,59 @@
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
     );
   });
-  $("#list").addEventListener("click", (e) => {
-    const st = e.target.closest(".stop");
-    if (!st) return;
-    const id = st.dataset.id,
-      b = e.target.closest("button[data-act]");
-    if (!b) {
-      if (
-        e.target.closest("a") ||
-        e.target.closest("details") ||
-        e.target.closest("input")
-      )
-        return;
-      select(id, false);
-      return;
-    }
-    const a = b.dataset.act;
-    if (a === "done") toggleDone(id);
-    else if (a === "up") move(id, -1);
-    else if (a === "down") move(id, 1);
-    else if (a === "fit") showFit(id);
-    else if (
-      a === "apply" &&
-      S.fitInfo &&
-      S.fitInfo.id === id &&
-      S.fitInfo.pos !== null
-    ) {
-      const p = S.fitInfo.pos;
-      S.fitInfo = null;
-      placeAt(id, p);
-      toast("Parada movida");
-    } else if (a === "goto") {
-      const v = parseInt(st.querySelector(".posin").value, 10);
-      if (!(v >= 1)) {
-        toast("Digite o número da posição.");
+  function delegate(root) {
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-act]");
+      if (b) {
+        act(b.dataset.act, b.dataset.id, b);
         return;
       }
-      S.fitInfo = null;
-      placeAt(id, v - 1 - doneList().length);
-      toast("Parada movida para o nº " + v);
-    }
+      if (root.id === "list") {
+        const st = e.target.closest(".stop");
+        if (st && !e.target.closest("a,details,input,button"))
+          select(st.dataset.id, false);
+      }
+    });
+  }
+  ["#now", "#list", "#report"].forEach((s) => delegate($(s)));
+
+  // ajustes
+  $("#cfgNav").addEventListener("change", (e) => {
+    cfg.nav = e.target.value;
+    saveCfg();
+    if (S) render();
   });
+  $("#cfgAuto").addEventListener("change", (e) => {
+    cfg.auto = e.target.checked;
+    saveCfg();
+  });
+  $("#cfgBig").addEventListener("change", (e) => {
+    cfg.big = e.target.checked;
+    saveCfg();
+    renderSettings();
+    if (map) setTimeout(() => map.invalidateSize(), 50);
+  });
+  $("#cfgLoop").addEventListener("change", (e) => {
+    cfg.loop = e.target.checked;
+    saveCfg();
+  });
+  $("#cfgSvc").addEventListener("change", (e) => {
+    const v = parseFloat(e.target.value);
+    cfg.svc = isFinite(v) ? Math.max(0, Math.min(30, v)) : 2;
+    saveCfg();
+    if (S) render();
+  });
+  $("#cfgStart").addEventListener("change", (e) => {
+    cfg.startAt = e.target.value || "";
+    saveCfg();
+  });
+  $("#btnForget").addEventListener("click", () => {
+    prefs = {};
+    store.del("rota:prefs");
+    renderSettings();
+    toast("Ajustes aprendidos apagados.");
+  });
+  renderSettings();
 
   /* ---------- PWA ---------- */
   let deferred = null;

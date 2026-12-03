@@ -12,6 +12,15 @@ App web (PWA) que lê a planilha de rota da Shopee (SPX) em `.xlsx`, agrupa paco
 
 > O GPS e a instalação só funcionam em HTTPS, que o GitHub Pages já fornece.
 
+## Recursos
+
+- **Agora:** cartão com a parada atual, botão grande de navegar (Waze ou Google Maps), Entregue e Não entreguei (com motivo).
+- **Ajustes:** abrir a próxima navegação ao entregar, modo motorista (letras grandes), voltar ao início, tempo por parada e horário de saída.
+- **Por parada:** urgente, janela de horário (depois das / até), Melhor encaixe, mover para o nº, ligar e WhatsApp quando houver telefone.
+- **Alertas:** endereços longe da rua mais próxima ou fora do bairro aparecem com ⚠.
+- **Aprendizado:** quando você move uma parada na mão, o app guarda o ajuste e usa nas próximas rotas com os mesmos endereços.
+- **Resumo do dia:** entregues, não entregues por motivo, ritmo e histórico dos últimos dias.
+
 ## Como funciona
 
 - **Leitura:** colunas `Destination Address`, `Bairro`, `City`, `Zipcode/Postal code`, `SPX TN`, `Latitude`, `Longitude`.

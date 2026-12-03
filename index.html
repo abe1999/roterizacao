@@ -14,7 +14,7 @@
   <body>
     <div class="wrap">
       <h1>Rota de Entregas</h1>
-      <p class="sub">
+      <p class="sub" id="sub">
         Importe a planilha da rota (SPX) e o app agrupa as paradas e sugere a
         melhor ordem.
       </p>
@@ -43,29 +43,89 @@
       </div>
 
       <div id="app" class="hidden">
-        <div class="card">
+        <div class="card" id="topcard">
           <div class="stats" id="stats"></div>
           <div class="bar"><i id="prog"></i></div>
           <div id="warnbox"></div>
+        </div>
+
+        <div class="card now" id="now"></div>
+
+        <div class="card">
           <div id="map" role="application" aria-label="Mapa das paradas"></div>
           <p class="hint" id="maphint">
-            Marcador verde = início (arraste para mudar). Linha azul = trajeto
-            pelas ruas; tracejada = ainda calculando ou sem ruas reais.
+            Verde ▶ = início (arraste para mudar). Laranja = parada atual. Linha
+            azul = trajeto pelas ruas; tracejada = ainda calculando.
           </p>
           <div class="row" style="margin-top: 10px">
-            <button class="primary" id="btnOpt">Otimizar rota</button>
-            <button id="btnRe">Reotimizar restantes</button>
+            <button id="btnRe" class="primary">Reotimizar restantes</button>
             <button id="btnGps">Usar minha localização</button>
             <button id="btnFit">Ver tudo</button>
+            <button id="btnOpt">Refazer do zero</button>
             <button id="btnCopy">Copiar ordem</button>
             <button id="btnNew">Novo arquivo</button>
           </div>
         </div>
 
         <div class="card" id="listCard">
-          <h2>Paradas</h2>
+          <h2>Todas as paradas</h2>
           <div id="list"></div>
         </div>
+
+        <div class="card" id="report"></div>
+
+        <details class="card" id="settings">
+          <summary><b>Ajustes</b></summary>
+          <div class="set">
+            <label
+              >App de navegação
+              <select id="cfgNav">
+                <option value="waze">Waze</option>
+                <option value="maps">Google Maps</option>
+              </select>
+            </label>
+            <label class="chk"
+              ><input type="checkbox" id="cfgAuto" /> Ao marcar "Entregue", já
+              abrir a navegação da próxima</label
+            >
+            <label class="chk"
+              ><input type="checkbox" id="cfgBig" /> Modo motorista (letras e
+              botões maiores)</label
+            >
+            <label class="chk"
+              ><input type="checkbox" id="cfgLoop" /> Terminar de volta no ponto
+              de início</label
+            >
+            <label
+              >Tempo médio por parada (min)
+              <input
+                type="number"
+                id="cfgSvc"
+                min="0"
+                max="30"
+                step="0.5"
+                class="posin"
+              />
+            </label>
+            <label
+              >Horário de saída (vazio = agora)
+              <input
+                type="time"
+                id="cfgStart"
+                class="posin"
+                style="width: 110px"
+              />
+            </label>
+            <p class="hint">
+              Mudanças de "voltar ao início", tempo por parada e horário valem
+              na próxima otimização.
+            </p>
+            <div class="row">
+              <button id="btnForget">Esquecer ajustes aprendidos</button>
+            </div>
+            <p class="hint" id="prefInfo"></p>
+          </div>
+        </details>
       </div>
       <p class="foot">
         Mapa ©

@@ -1,59 +1,86 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="pt-BR">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#1f6feb">
-<title>Rota de Entregas</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
-<link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
-<div class="wrap">
-  <h1>Rota de Entregas</h1>
-  <p class="sub">Importe a planilha da rota (SPX) e o app agrupa as paradas e sugere a melhor ordem.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1f6feb" />
+    <title>Rota de Entregas</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Rota de Entregas</h1>
+      <p class="sub">
+        Importe a planilha da rota (SPX) e o app agrupa as paradas e sugere a
+        melhor ordem.
+      </p>
 
-  <div id="intro">
-    <label class="drop" id="drop">
-      <b>Toque para escolher a planilha .xlsx</b>
-      <span>ou arraste o arquivo para cá. Tudo é processado no seu aparelho; nada é enviado.</span>
-      <input id="file" type="file" accept=".xlsx,.xls,.csv" class="hidden">
-    </label>
-    <p class="hint">Colunas esperadas: Destination Address, Bairro, SPX TN, Latitude e Longitude.</p>
-    <button id="btnInstall" class="hidden" style="margin-top:8px">Instalar no celular</button>
-  </div>
-
-  <div id="app" class="hidden">
-    <div class="card">
-      <div class="stats" id="stats"></div>
-      <div class="bar"><i id="prog"></i></div>
-      <div id="warnbox"></div>
-      <div id="map" role="application" aria-label="Mapa das paradas"></div>
-      <p class="hint" id="maphint">Marcador verde = início (arraste para mudar). Toque num número para ver a parada.</p>
-      <div class="row" style="margin-top:10px">
-        <button class="primary" id="btnOpt">Otimizar rota</button>
-        <button id="btnRe">Reotimizar restantes</button>
-        <button id="btnGps">Usar minha localização</button>
-        <button id="btnFit">Ver tudo</button>
-        <button id="btnCopy">Copiar ordem</button>
-        <button id="btnNew">Novo arquivo</button>
+      <div id="intro">
+        <label class="drop" id="drop">
+          <b>Toque para escolher a planilha .xlsx</b>
+          <span
+            >ou arraste o arquivo para cá. Tudo é processado no seu aparelho;
+            nada é enviado.</span
+          >
+          <input
+            id="file"
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            class="hidden"
+          />
+        </label>
+        <p class="hint">
+          Colunas esperadas: Destination Address, Bairro, SPX TN, Latitude e
+          Longitude.
+        </p>
+        <button id="btnInstall" class="hidden" style="margin-top: 8px">
+          Instalar no celular
+        </button>
       </div>
-    </div>
 
-    <div class="card" id="listCard">
-      <h2>Paradas</h2>
-      <div id="list"></div>
-    </div>
-  </div>
-  <p class="foot">Mapa © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Distâncias em linha reta.</p>
-</div>
-<div class="toast" id="toast"></div>
+      <div id="app" class="hidden">
+        <div class="card">
+          <div class="stats" id="stats"></div>
+          <div class="bar"><i id="prog"></i></div>
+          <div id="warnbox"></div>
+          <div id="map" role="application" aria-label="Mapa das paradas"></div>
+          <p class="hint" id="maphint">
+            Marcador verde = início (arraste para mudar). Toque num número para
+            ver a parada.
+          </p>
+          <div class="row" style="margin-top: 10px">
+            <button class="primary" id="btnOpt">Otimizar rota</button>
+            <button id="btnRe">Reotimizar restantes</button>
+            <button id="btnGps">Usar minha localização</button>
+            <button id="btnFit">Ver tudo</button>
+            <button id="btnCopy">Copiar ordem</button>
+            <button id="btnNew">Novo arquivo</button>
+          </div>
+        </div>
 
-<script src="vendor/xlsx.full.min.js"></script>
-<script src="vendor/leaflet/leaflet.js"></script>
-<script src="app.js"></script>
-</body>
+        <div class="card" id="listCard">
+          <h2>Paradas</h2>
+          <div id="list"></div>
+        </div>
+      </div>
+      <p class="foot">
+        Mapa ©
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener"
+          >OpenStreetMap</a
+        >. Tempos de viagem calculados com OSRM (dados OpenStreetMap).
+      </p>
+    </div>
+    <div class="toast" id="toast"></div>
+
+    <script src="vendor/xlsx.full.min.js"></script>
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="app.js"></script>
+  </body>
 </html>

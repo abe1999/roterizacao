@@ -8,7 +8,7 @@ App web (PWA) que lê a planilha de rota da Shopee (SPX) em `.xlsx`, agrupa paco
 2. Envie todos os arquivos desta pasta para a raiz do repositório (pelo site: **Add file → Upload files**; ou por `git push`).
 3. No repositório: **Settings → Pages → Build and deployment → Source: Deploy from a branch**, escolha a branch `main` e a pasta `/ (root)`, e salve.
 4. Em 1 a 2 minutos o app fica em `https://SEU-USUARIO.github.io/rota-entregas/`.
-5. No celular, abra o link no Chrome e use **Instalar no celular** (ou o menu do navegador → *Adicionar à tela inicial*).
+5. No celular, abra o link no Chrome e use **Instalar no celular** (ou o menu do navegador → _Adicionar à tela inicial_).
 
 > O GPS e a instalação só funcionam em HTTPS, que o GitHub Pages já fornece.
 
@@ -16,9 +16,9 @@ App web (PWA) que lê a planilha de rota da Shopee (SPX) em `.xlsx`, agrupa paco
 
 - **Leitura:** colunas `Destination Address`, `Bairro`, `City`, `Zipcode/Postal code`, `SPX TN`, `Latitude`, `Longitude`.
 - **Paradas:** pacotes com a mesma rua e número viram uma parada só.
-- **Otimização:** vizinho mais próximo + 2-opt + or-opt (caminho aberto, sem voltar ao início). Distâncias em linha reta.
-- **Início:** arraste o marcador verde ou use *Usar minha localização*.
-- **Entregas:** *Entregue* marca a parada; *Reotimizar restantes* recalcula só o que falta a partir da última entrega.
+- **Otimização:** vizinho mais próximo + 2-opt + or-opt (caminho aberto, sem voltar ao início), usando **tempos de viagem pelas ruas reais** (OSRM, dados do OpenStreetMap). Isso respeita mão única. A matriz de tempos fica guardada no aparelho; se o servidor estiver fora do ar, o app usa uma estimativa em linha reta e avisa.
+- **Início:** arraste o marcador verde ou use _Usar minha localização_.
+- **Entregas:** _Entregue_ marca a parada; _Reotimizar restantes_ recalcula só o que falta a partir da última entrega.
 - **Navegação:** botões abrem o Waze ou o Google Maps na parada.
 - **Offline:** depois do primeiro acesso o app abre sem internet, e os trechos de mapa já vistos ficam guardados.
 
@@ -30,10 +30,11 @@ Sempre que mudar algum arquivo, aumente o número em `VERSION` no `sw.js` (ex.: 
 
 - **Mapa:** usa os mapas públicos do OpenStreetMap, que têm [política de uso](https://operations.osmfoundation.org/policies/tiles/) para uso leve. Se o app crescer, troque o endereço do mapa em `app.js` por um provedor próprio (MapTiler, Stadia, etc.).
 - **Dados pessoais:** a planilha tem nome e telefone de clientes. O app só guarda no aparelho (localStorage) a ordem e o que foi entregue. Não publique planilhas reais no repositório.
-- **Rotas:** a ordem é boa para uso diário, mas não considera ruas de mão única. Uma versão futura pode usar OSRM ou OpenRouteService para distâncias reais.
+- **OSRM:** o app usa o servidor público de demonstração (`router.project-osrm.org`), indicado só para uso leve e sem garantia de disponibilidade. Se o app crescer, troque a constante `OSRM` no topo do `app.js` por um servidor próprio ou pelo OpenRouteService.
+- **Qualidade do mapa:** a precisão da mão única depende de como as ruas da sua cidade estão cadastradas no OpenStreetMap.
 
 ## Próximos passos possíveis
 
-1. Distâncias reais por ruas (OSRM / OpenRouteService).
+1. Botão "Navegar para a próxima parada".
 2. Leitura da etiqueta por câmera (OCR / código de barras).
 3. Login e cobrança do acesso (aí sim entraria um backend como Supabase).

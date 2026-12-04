@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(vendor/fonts/inter-latin.woff2) format("woff2");
+}
 :root {
   --bg: #f6f7f9;
   --card: #fff;
@@ -1417,4 +1424,322 @@ button.wide {
   background: #e8ebf5;
   color: #0a0e1a;
   border-radius: 14px;
+}
+
+/* ===== v8: tipografia e painéis ===== */
+html,
+body {
+  font-family:
+    "Inter",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+.lbl {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  font-weight: 700;
+  color: var(--mute);
+  margin: 0 0 10px;
+}
+.sec {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.sec .stop {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.sec .stop:first-of-type {
+  border-top: 0;
+}
+.rep .kpis {
+  grid-template-columns: repeat(4, 1fr);
+  margin: 2px 0 12px;
+}
+.rep .kpis b {
+  font-size: 22px;
+  font-weight: 800;
+}
+.rep .kpis b.r {
+  color: var(--bad);
+}
+.rep .kpis span {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+}
+.chips2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.chips2 span {
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.chips2 b {
+  color: var(--ink);
+  margin-left: 4px;
+}
+.pace {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  margin-bottom: 4px;
+}
+.pace.bad {
+  color: var(--warn);
+}
+.pace.good {
+  color: var(--ok);
+}
+.line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.line em {
+  font-style: normal;
+  color: var(--mute);
+  font-size: 12.5px;
+  margin-left: 4px;
+}
+.line i.g {
+  font-style: normal;
+  color: var(--ok);
+}
+.line i.r {
+  font-style: normal;
+  color: var(--bad);
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.grid2 button {
+  justify-content: center;
+  text-align: center;
+  font-size: 13.5px;
+  padding: 10px 8px;
+}
+/* abas */
+.ptabs {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 4px;
+  gap: 2px;
+  top: 0;
+}
+.ptabs button {
+  background: transparent;
+  border: 0;
+  font-size: 13px;
+  min-height: 40px;
+  border-radius: 14px;
+  padding: 0 6px;
+  color: var(--mute);
+  font-weight: 700;
+}
+.ptabs button.on {
+  background: linear-gradient(135deg, var(--brand), var(--brand2));
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(109, 94, 252, 0.35);
+}
+.ptabs button.close {
+  flex: 0 0 42px;
+  color: var(--ink);
+}
+#panel {
+  padding-top: calc(12px + env(safe-area-inset-top));
+}
+/* ajustes */
+.set .tgl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14.5px;
+}
+.set .lbl + .tgl,
+.set .lbl + .fld2 {
+  border-top: 0;
+  padding-top: 0;
+}
+.fld2 {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14.5px;
+}
+.set select,
+.set .posin,
+.fld input,
+.fld textarea {
+  background: var(--card2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 12px;
+  font-size: 15px;
+  width: 100%;
+  min-height: 44px;
+}
+.set .posin {
+  width: 100%;
+}
+.sw {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 50px;
+  height: 30px;
+  border-radius: 15px;
+  background: #2a3550;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.2s;
+  border: 0;
+}
+.sw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.sw:checked {
+  background: linear-gradient(135deg, var(--brand), var(--brand2));
+}
+.sw:checked::after {
+  transform: translateX(20px);
+}
+.set .hint {
+  margin-top: 8px;
+}
+/* lista de paradas */
+.filebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 2px 10px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.filebar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.filebar button {
+  min-height: 38px;
+  font-size: 13px;
+  flex: none;
+}
+#listCard {
+  padding: 6px 16px;
+}
+.zone {
+  background: var(--card);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 700;
+  padding: 14px 0 6px;
+}
+.addr {
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+.acts button,
+.acts a {
+  font-size: 13.5px;
+  border-radius: 12px;
+}
+.badge,
+.pk {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+details summary {
+  font-size: 12.5px;
+  padding: 4px 0;
+}
+.set label.tgl {
+  flex-direction: row;
+  margin: 0;
+}
+.set label.fld2 {
+  margin: 0;
+}
+.ptabs {
+  margin-bottom: 12px;
+}
+.stop .obs.house {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+#report.rep,
+#bags {
+  margin-top: 0;
+}
+#bags select,
+#bags input,
+.sec select,
+.sec input[type="number"] {
+  background: var(--card2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 12px;
+  font-size: 15px;
+  min-height: 44px;
+  width: 100%;
+}
+#bags label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+  font-size: 14.5px;
+}
+#bags .card {
+  border-radius: 20px;
 }

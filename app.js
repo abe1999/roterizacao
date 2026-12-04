@@ -56,7 +56,7 @@
     toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const APP_VERSION = "v20 · 04/12";
+  const APP_VERSION = "v21 · 04/12";
   const store = {
     get(k) {
       try {
@@ -1959,58 +1959,59 @@
   function renderReport() {
     const d = dayStats(),
       el = $("#report");
-    const rs = Object.entries(d.reasons);
-    el.className = "card rep";
-    el.innerHTML = `<h2>Resumo do dia</h2>
-    <p><b>${d.okPk}</b> pacotes entregues em <b>${d.okStops}</b> paradas${d.badPk ? ` · <b>${d.badPk}</b> não entregues` : ""}</p>
-    ${rs.length ? `<p class="meta">${rs.map(([r, n]) => esc(r) + ": " + n).join(" · ")}</p>` : ""}
-    ${(() => {
-      const pc = paceCalc();
-      if (pc.pairs < 2) return "";
-      const dm = Math.round(pc.delay / 60);
-      return (
-        `<p><b>Ritmo:</b> ${Math.abs(dm) < 3 ? "dentro do previsto" : dm > 0 ? `<b>${dm} min atrás</b> do previsto` : `<b>${-dm} min adiantado</b> em relação ao previsto`}${pc.pause > 0 ? ` · parado/pausas: ${fmtDur(pc.pause / 60)}` : ""}</p>
-      <p class="meta">Previsto para o trecho feito: ${fmtDur(pc.sumM / 60)} · real: ${fmtDur(pc.sumA / 60)} (deslocamento + ${cfg.svc} min por parada).</p>` +
-        (pc.worst.length
-          ? `<p class="meta"><b>Onde mais demorou:</b></p>` +
-            pc.worst
-              .map(
-                (l) =>
-                  `<div class="meta">• ${esc(S.stops[l.id].street)} (${S.stops[l.id].n} pac.) — ${fmtDur(l.A / 60)}, previsto ${fmtDur(l.M / 60)}</div>`,
-              )
-              .join("")
-          : "")
-      );
-    })()}
-    ${d.mins != null ? `<p class="meta">Tempo entre a primeira e a última marcação: ${fmtDur(d.mins)}${d.mins >= 10 ? ` · ${(d.okStops / (d.mins / 60)).toFixed(1)} paradas/hora` : ""}</p>` : '<p class="meta">Marque as entregas para ver tempo e ritmo.</p>'}
-    ${d.badList.length ? `<h2 style="margin-top:12px">Não entregues (${d.badList.length})</h2>` + d.badList.map((f) => `<div class="stop failed" style="padding:8px 4px"><div class="num">${f.num}</div><div class="body"><div class="addr">${esc(f.street)}</div><div class="meta">${esc(f.bairro)} · <b>${esc(f.reason)}</b>${f.t ? " · " + clock(f.t) : ""}${f.n > 1 ? " · " + f.n + " pacotes" : ""}</div>${f.note ? `<div class="obs">Obs.: ${esc(f.note)}</div>` : ""}${f.tns.length ? `<div class="tn">${f.tns.map(esc).join("<br>")}</div>` : ""}<div class="acts"><button class="ok" data-act="markok" data-id="${esc(f.id)}">Entreguei</button><button data-act="retry" data-id="${esc(f.id)}">Voltar p/ pendente</button>${f.where ? `<a class="btn" href="https://maps.google.com/?q=${f.where.lat},${f.where.lon}" target="_blank" rel="noopener">Onde marquei</a>` : ""}</div></div></div>`).join("") : ""}
-    ${(() => {
-      const m = missingPrev();
-      return m.length
-        ? `<h2 style="margin-top:12px">Pendentes de dias anteriores que não estão nesta planilha (${m.length})</h2>` +
-            m
-              .sort((a, b) => (a.d < b.d ? 1 : -1))
-              .map(
-                (e) =>
-                  `<div class="stop failed" style="padding:6px 4px"><div class="body"><div class="addr">${esc(e.a)}</div><div class="meta">${esc(e.b || "")} · ${esc(dmy(e.d))} · <b>${e.s === "fail" ? esc(e.r || "não entregue") : "não marcada"}</b></div><div class="tn">${esc(e.tn)}</div></div></div>`,
-              )
-              .join("") +
-            '<div class="row"><button data-act="copymiss">Copiar essa lista</button></div>'
+    const rs = Object.entries(d.reasons),
+      pc = paceCalc(),
+      dm = Math.round(pc.delay / 60);
+    el.className = "rep";
+    const pace =
+      pc.pairs >= 2
+        ? `<div class="sec"><div class="lbl">RITMO</div>
+      <div class="pace ${dm >= 3 ? "bad" : dm <= -3 ? "good" : ""}">${Math.abs(dm) < 3 ? "No previsto" : dm > 0 ? dm + " min atrás" : -dm + " min adiantado"}</div>
+      <div class="meta">Previsto para o trecho feito: ${fmtDur(pc.sumM / 60)} · real: ${fmtDur(pc.sumA / 60)} (deslocamento + ${cfg.svc} min por parada)${pc.pause > 0 ? ` · pausas: ${fmtDur(pc.pause / 60)}` : ""}</div>
+      ${pc.worst.length ? `<div class="lbl" style="margin-top:12px">ONDE MAIS DEMOROU</div>` + pc.worst.map((l) => `<div class="line"><span>${esc(S.stops[l.id].street)} <em>${S.stops[l.id].n} pac.</em></span><b>${fmtDur(l.A / 60)}</b></div>`).join("") : ""}</div>`
         : "";
-    })()}
-    <div class="row" style="margin-top:8px"><button data-act="copyrep">Copiar resumo</button>${d.badList.length ? '<button data-act="copyfail">Copiar só os não entregues</button>' : ""}<button data-act="dlday">Baixar planilha do dia (.xlsx)</button><button data-act="endday">Encerrar dia (guardar no histórico)</button></div>
-    ${
-      d.hist.length
-        ? `<table><tr><th>Dia</th><th>Entregues</th><th>Não entreg.</th><th>Tempo</th></tr>${d.hist
-            .slice(-7)
-            .reverse()
-            .map(
-              (h) =>
-                `<tr><td>${esc(h.date)}</td><td>${h.ok}</td><td>${h.fail}</td><td>${h.min != null ? fmtDur(h.min) : "—"}</td></tr>`,
-            )
-            .join("")}</table>`
-        : ""
-    }`;
+    const fails = d.badList.length
+      ? `<div class="sec"><div class="lbl">NÃO ENTREGUES (${d.badList.length})</div>` +
+        d.badList
+          .map(
+            (f) =>
+              `<div class="stop failed"><div class="num">${f.num}</div><div class="body"><div class="addr">${esc(f.street)}</div><div class="meta">${esc(f.bairro)} · <b>${esc(f.reason)}</b>${f.t ? " · " + clock(f.t) : ""}${f.n > 1 ? " · " + f.n + " pacotes" : ""}</div>${f.note ? `<div class="obs">Obs.: ${esc(f.note)}</div>` : ""}${f.tns.length ? `<div class="tn">${f.tns.map(esc).join("<br>")}</div>` : ""}<div class="acts"><button class="ok" data-act="markok" data-id="${esc(f.id)}">Entreguei</button><button data-act="retry" data-id="${esc(f.id)}">Voltar p/ pendente</button>${f.where ? `<a class="btn" href="https://maps.google.com/?q=${f.where.lat},${f.where.lon}" target="_blank" rel="noopener">Onde marquei</a>` : ""}</div></div></div>`,
+          )
+          .join("") +
+        `</div>`
+      : "";
+    const m = missingPrev();
+    const miss = m.length
+      ? `<div class="sec"><div class="lbl">DE DIAS ANTERIORES, FORA DESTA PLANILHA (${m.length})</div>` +
+        m
+          .sort((a, b) => (a.d < b.d ? 1 : -1))
+          .map(
+            (e) =>
+              `<div class="stop failed"><div class="body"><div class="addr">${esc(e.a)}</div><div class="meta">${esc(e.b || "")} · ${esc(dmy(e.d))} · <b>${e.s === "fail" ? esc(e.r || "não entregue") : "não marcada"}</b></div><div class="tn">${esc(e.tn)}</div></div></div>`,
+          )
+          .join("") +
+        `<div class="acts"><button data-act="copymiss">Copiar essa lista</button></div></div>`
+      : "";
+    const hist = d.hist.length
+      ? `<div class="sec"><div class="lbl">ÚLTIMOS DIAS</div>` +
+        d.hist
+          .slice(-7)
+          .reverse()
+          .map(
+            (h) =>
+              `<div class="line"><span>${esc(h.date)}</span><b><i class="g">${h.ok}</i> · <i class="r">${h.fail}</i> · ${h.min != null ? fmtDur(h.min) : "—"}</b></div>`,
+          )
+          .join("") +
+        `</div>`
+      : "";
+    el.innerHTML = `<div class="kpis">
+      <div><b>${d.okPk}</b><span>ENTREGUES</span></div><div><b class="${d.badPk ? "r" : ""}">${d.badPk}</b><span>NÃO ENTREG.</span></div>
+      <div><b>${d.okStops}</b><span>PARADAS</span></div><div><b>${d.mins != null ? fmtDur(d.mins) : "—"}</b><span>TEMPO</span></div></div>
+    ${rs.length ? `<div class="chips2">${rs.map(([r, n]) => `<span>${esc(r)} <b>${n}</b></span>`).join("")}</div>` : ""}
+    ${d.mins != null && d.mins >= 10 ? `<p class="meta" style="margin:4px 2px 12px">${(d.okStops / (d.mins / 60)).toFixed(1)} paradas por hora</p>` : d.mins == null ? '<p class="meta" style="margin:4px 2px 12px">Marque as entregas para ver tempo e ritmo.</p>' : ""}
+    ${pace}${fails}${miss}
+    <div class="sec"><div class="lbl">AÇÕES</div><div class="grid2"><button data-act="copyrep">Copiar resumo</button>${d.badList.length ? '<button data-act="copyfail">Copiar não entregues</button>' : ""}<button data-act="dlday">Baixar planilha (.xlsx)</button><button data-act="endday">Encerrar dia</button></div></div>
+    ${hist}`;
   }
   function renderSettings() {
     $("#cfgNav").value = cfg.nav;

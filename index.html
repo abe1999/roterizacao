@@ -117,8 +117,9 @@
         <div id="tab-bag" class="hidden"><div id="bags"></div></div>
         <div id="tab-rep" class="hidden"><div id="report"></div></div>
         <div id="tab-set" class="hidden">
-          <div class="card set">
-            <label
+          <div class="sec set">
+            <div class="lbl">NAVEGAÇÃO</div>
+            <label class="fld2"
               >App de navegação
               <select id="cfgNav">
                 <option value="waze">Waze</option>
@@ -126,33 +127,22 @@
                 <option value="app">Dentro do app (beta)</option>
               </select>
             </label>
-            <label class="chk"
-              ><input type="checkbox" id="cfgAuto" /> Ao marcar "Entregue", já
-              abrir a navegação da próxima</label
-            >
-            <label class="chk"
-              ><input type="checkbox" id="cfgAwake" /> Manter a tela
-              ligada</label
-            >
-            <label class="chk"
-              ><input type="checkbox" id="cfgBig" /> Modo motorista (letras e
-              botões maiores)</label
-            >
-            <label class="chk"
-              ><input type="checkbox" id="cfgLoop" /> Terminar de volta no ponto
-              de início</label
-            >
-            <label
-              >Mapa
-              <select id="cfgMap">
-                <option value="auto">
-                  Automático (segue o tema do aparelho)
-                </option>
-                <option value="light">Claro</option>
-                <option value="dark">Escuro</option>
-              </select>
-            </label>
-            <label
+            <label class="tgl"
+              ><span>Ao marcar "Entregue", abrir a navegação da próxima</span
+              ><input type="checkbox" id="cfgAuto" class="sw"
+            /></label>
+            <label class="tgl"
+              ><span>Manter a tela ligada</span
+              ><input type="checkbox" id="cfgAwake" class="sw"
+            /></label>
+          </div>
+          <div class="sec set">
+            <div class="lbl">ROTA</div>
+            <label class="tgl"
+              ><span>Terminar de volta no ponto de início</span
+              ><input type="checkbox" id="cfgLoop" class="sw"
+            /></label>
+            <label class="fld2"
               >Tempo médio por parada (min)
               <input
                 type="number"
@@ -163,34 +153,44 @@
                 class="posin"
               />
             </label>
-            <label
+            <label class="fld2"
               >Horário de saída (vazio = agora)
-              <input
-                type="time"
-                id="cfgStart"
-                class="posin"
-                style="width: 110px"
-              />
+              <input type="time" id="cfgStart" class="posin" />
             </label>
             <p class="hint">
               Mudanças de "voltar ao início", tempo por parada e horário valem
               na próxima otimização.
             </p>
           </div>
-          <div class="card">
-            <h2>Ferramentas</h2>
-            <div class="row">
+          <div class="sec set">
+            <div class="lbl">APARÊNCIA</div>
+            <label class="tgl"
+              ><span>Modo motorista (letras e botões maiores)</span
+              ><input type="checkbox" id="cfgBig" class="sw"
+            /></label>
+            <label class="fld2"
+              >Mapa
+              <select id="cfgMap">
+                <option value="auto">Escuro (padrão)</option>
+                <option value="light">Claro</option>
+                <option value="dark">Escuro</option>
+              </select>
+            </label>
+          </div>
+          <div class="sec">
+            <div class="lbl">FERRAMENTAS</div>
+            <div class="grid2">
               <button id="btnCopy">Copiar ordem</button>
               <button id="btnDlRoute">Baixar rota (.xlsx)</button>
               <button id="btnOpt">Refazer do zero</button>
-              <button id="btnForget">Esquecer ajustes aprendidos</button>
-              <button id="btnNew">Novo arquivo</button>
+              <button id="btnForget">Esquecer ajustes</button>
             </div>
             <p class="hint" id="prefInfo"></p>
           </div>
         </div>
       </div>
     </div>
+    <button id="btnNew" class="hidden" aria-hidden="true"></button>
     <div class="toast" id="toast"></div>
 
     <div id="dlg" class="hidden"><div class="dlgbox" id="dlgbox"></div></div>

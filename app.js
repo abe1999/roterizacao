@@ -56,7 +56,7 @@
     toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const APP_VERSION = "v17 · 04/12";
+  const APP_VERSION = "v19 · 04/12";
   const store = {
     get(k) {
       try {
@@ -139,7 +139,7 @@
     watchId = null,
     wl = null;
 
-  const isFin = (id) => !!(S.done[id] || S.fail[id]);
+  const isFin = (id) => !!(S.done[id] || S.fail[id] || S.rem[id]);
   const pending = () => S.order.filter((i) => !isFin(i));
   const doneList = () => S.order.filter(isFin);
   function curOrigin() {
@@ -161,7 +161,13 @@
     });
     S.ids.forEach((id) => {
       const st = S.stops[id],
-        s = S.done[id] ? "ok" : S.fail[id] ? "fail" : "pend";
+        s = S.done[id]
+          ? "ok"
+          : S.fail[id]
+            ? "fail"
+            : S.rem[id]
+              ? "rem"
+              : "pend";
       st.tns.forEach((tn) => {
         const o = L[tn],
           e = { d: t, s, a: st.street, b: st.bairro };
@@ -171,7 +177,7 @@
         }
         if (o) {
           if (o.d === t && o.p) e.p = o.p;
-          else if (o.d !== t && o.s !== "ok")
+          else if (o.d !== t && o.s !== "ok" && o.s !== "rem")
             e.p = { d: o.d, s: o.s, r: o.r || "" };
         }
         L[tn] = e;
@@ -213,7 +219,9 @@
       have = new Set();
     S.ids.forEach((id) => S.stops[id].tns.forEach((x) => have.add(x)));
     return Object.entries(L)
-      .filter(([tn, e]) => e.d < t && e.s !== "ok" && !have.has(tn))
+      .filter(
+        ([tn, e]) => e.d < t && e.s !== "ok" && e.s !== "rem" && !have.has(tn),
+      )
       .map(([tn, e]) => ({ tn, ...e }));
   }
   function save() {
@@ -227,6 +235,7 @@
       order: S.order,
       done: S.done,
       fail: S.fail,
+      rem: S.rem,
       times: S.times,
       cons: S.cons,
       start: S.start,
@@ -960,6 +969,10 @@
 
   /* ---------- sessão (arquivo carregado) ---------- */
   function startSession(parsed, name, isBoot) {
+    const FX = store.get("rota:fix") || {};
+    Object.keys(parsed.stops).forEach((k) => {
+      if (FX[k]) Object.assign(parsed.stops[k], FX[k]);
+    });
     const ids = Object.keys(parsed.stops);
     const sig = name + "|" + parsed.total + "|" + ids.length;
     S = {
@@ -978,6 +991,7 @@
       order: [],
       done: {},
       fail: {},
+      rem: {},
       failNote: {},
       where: {},
       bagOf: {},
@@ -1008,6 +1022,7 @@
       S.order = sv.order;
       S.done = sv.done || {};
       S.fail = sv.fail || {};
+      S.rem = sv.rem || {};
       S.failNote = sv.failNote || {};
       S.where = sv.where || {};
       S.bagOf = sv.bagOf || {};
@@ -1116,6 +1131,12 @@
         renderNav();
       }
     });
+    map.on("click", (e) => {
+      if (!MOVE.id || !MOVE.mk) return;
+      MOVE.mk.setLatLng(e.latlng);
+      MOVE.ll = { lat: e.latlng.lat, lon: e.latlng.lng };
+      renderMove();
+    });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
     }).addTo(map);
@@ -1131,12 +1152,50 @@
       if (!el) return;
       el.querySelectorAll("[data-popact]").forEach((b) =>
         b.addEventListener("click", () => {
-          const id = b.dataset.id;
+          const id = b.dataset.id,
+            a = b.dataset.popact;
+          if (a === "failmenu") {
+            const box = el.querySelector(".pfail");
+            box.innerHTML =
+              '<div class="chips">' +
+              REASONS.map(
+                (r) => `<button data-r="${esc(r)}">${esc(r)}</button>`,
+              ).join("") +
+              "</div>";
+            box.querySelectorAll("button").forEach((x) =>
+              x.addEventListener("click", () => {
+                map.closePopup();
+                act("fail", id, {
+                  dataset: { reason: x.dataset.r },
+                  closest: () => null,
+                });
+              }),
+            );
+            return;
+          }
           map.closePopup();
-          if (b.dataset.popact === "first") {
+          if (a === "first") {
             S.fitInfo = null;
             placeAt(id, 0);
             fitFocus();
+          } else if (
+            a === "fixaddr" ||
+            a === "editstop" ||
+            a === "rmstop" ||
+            a === "restore"
+          )
+            act(a, id, b);
+          else if (a === "done" || a === "undo" || a === "markok") {
+            act(a, id, b);
+            if (a === "done" && S.confirmFor === id && pending()[0] !== id) {
+              openPanel("list");
+              setTimeout(() => {
+                const c = document.querySelector(
+                  '#list .stop[data-id="' + id + '"]',
+                );
+                if (c) c.scrollIntoView({ block: "center" });
+              }, 100);
+            }
           }
         }),
       );
@@ -1176,11 +1235,26 @@
   function popupHtml(id, idx) {
     const s = S.stops[id];
     return `<b>${idx + 1}. ${esc(s.street)}</b><br><span class="meta">${esc(s.bairro)}${s.n > 1 ? " · " + s.n + " pacotes" : ""}</span>
-    <div class="pb"><a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar</a>${isFin(id) ? "" : `<button data-popact="first" data-id="${esc(id)}">Ir por esta primeiro</button>`}</div>`;
+    ${S.fail[id] ? `<div class="meta"><b>Não entregue: ${esc(S.fail[id])}</b></div>` : S.done[id] ? '<div class="meta"><b>Entregue</b></div>' : ""}
+    <div class="pb"><a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar</a>${isFin(id) ? "" : `<button data-popact="first" data-id="${esc(id)}">Ir por esta primeiro</button>`}</div>
+    <div class="pb">${
+      S.rem[id]
+        ? ""
+        : S.done[id]
+          ? `<button data-popact="undo" data-id="${esc(id)}">Desfazer</button><button data-popact="failmenu" data-id="${esc(id)}">Não entregue</button>`
+          : S.fail[id]
+            ? `<button class="ok" data-popact="markok" data-id="${esc(id)}">Entreguei</button><button data-popact="undo" data-id="${esc(id)}">Voltar p/ pendente</button>`
+            : `<button class="ok" data-popact="done" data-id="${esc(id)}">Entregue</button><button data-popact="failmenu" data-id="${esc(id)}">Não entreguei</button>`
+    }</div>
+    <div class="pb pm">${S.rem[id] ? `<button data-popact="restore" data-id="${esc(id)}">Restaurar na rota</button>` : `<button data-popact="fixaddr" data-id="${esc(id)}">📍 Consertar endereço</button><button data-popact="editstop" data-id="${esc(id)}">✏️ Editar</button>${isFin(id) ? "" : `<button data-popact="rmstop" data-id="${esc(id)}">🗑 Remover</button>`}`}</div>
+    <div class="pfail"></div>`;
   }
   function renderMap(fit) {
     if (!map) initMap();
     map.invalidateSize();
+    const openId = Object.keys(markers || {}).find(
+      (k) => markers[k].isPopupOpen && markers[k].isPopupOpen(),
+    );
     layer.clearLayers();
     markers = {};
     const path = [curOrigin()].concat(pending());
@@ -1205,13 +1279,15 @@
     const cur = pending()[0];
     S.order.forEach((id, idx) => {
       const s = S.stops[id];
-      const cls = S.done[id]
-        ? "done "
-        : S.fail[id]
-          ? "fail "
-          : id === cur
-            ? "now "
-            : "";
+      const cls = S.rem[id]
+        ? "rem "
+        : S.done[id]
+          ? "done "
+          : S.fail[id]
+            ? "fail "
+            : id === cur
+              ? "now "
+              : "";
       const sz = id === cur ? 32 : 26;
       const m = L.marker([s.lat, s.lon], {
         icon: pinIcon(idx + 1, cls, sz, s.n),
@@ -1241,6 +1317,7 @@
     });
     updateMe();
     if (fit) fitFocus();
+    if (openId && !fit && markers[openId]) markers[openId].openPopup();
   }
 
   /* ---------- navegação ---------- */
@@ -1370,7 +1447,7 @@
       (a, i) => a + (S.fail[i] ? S.stops[i].n : 0),
       0,
     );
-    const pk = S.ids.reduce((a, i) => a + S.stops[i].n, 0);
+    const pk = S.ids.reduce((a, i) => a + (S.rem[i] ? 0 : S.stops[i].n), 0);
     const svc = Math.max(0, cfg.svc) * 60 * pen.length;
     $("#fileName").textContent = S.name || "";
     $("#tbDone").textContent = okPk;
@@ -1527,11 +1604,13 @@
       ${S.confirmFor === id && !fin ? confBox(id) : ""}
       ${S.failFor === id && (!fin || d) ? failBox(id) : ""}
       ${s.phone ? `<div class="acts">${contactBtns(s)}</div>` : ""}
+      ${fin ? `<div class="acts"><button data-act="fixaddr" data-id="${esc(id)}">📍 Consertar endereço</button><button data-act="editstop" data-id="${esc(id)}">✏️ Editar</button></div>` : ""}
       <details><summary>Códigos (${s.tns.length})</summary><div class="tn">${s.tns.map(esc).join("<br>")}</div></details>
       ${
         fin
           ? ""
-          : `<details${fi || S.cons[id] ? " open" : ""}><summary>Ajustar posição e horário</summary>
+          : `<details${fi || S.cons[id] ? " open" : ""}><summary>Mais ações e ajustes</summary>
+        <div class="acts"><button data-act="fixaddr" data-id="${esc(id)}">📍 Consertar endereço</button><button data-act="editstop" data-id="${esc(id)}">✏️ Editar</button><button data-act="rmstop" data-id="${esc(id)}">🗑 Remover</button></div>
         <div class="acts"><button data-act="fit" data-id="${esc(id)}">Melhor encaixe</button>
           <input type="number" class="posin" min="1" max="${S.order.length}" inputmode="numeric" placeholder="nº"><button data-act="goto" data-id="${esc(id)}">Mover para o nº</button></div>
         ${fi ? `<div class="obs">${esc(S.fitInfo.text)}${S.fitInfo.pos !== null ? ` <button data-act="apply" data-id="${esc(id)}">Aplicar</button>` : ""}</div>` : ""}
@@ -1563,7 +1642,8 @@
       html += stopCard(id, S.order.indexOf(id), pen);
     });
     const ok = fin.filter((i) => S.done[i]),
-      bad = fin.filter((i) => S.fail[i]);
+      bad = fin.filter((i) => S.fail[i]),
+      rm = fin.filter((i) => S.rem[i]);
     if (ok.length) {
       html += `<div class="sep">Entregues (${ok.length})</div>`;
       ok.forEach((id) => (html += stopCard(id, S.order.indexOf(id), pen)));
@@ -1571,6 +1651,16 @@
     if (bad.length) {
       html += `<div class="sep">Não entregues (${bad.length})</div>`;
       bad.forEach((id) => (html += stopCard(id, S.order.indexOf(id), pen)));
+    }
+    if (rm.length) {
+      html +=
+        `<div class="sep">Removidas da rota (${rm.length})</div>` +
+        rm
+          .map(
+            (id) =>
+              `<div class="stop done" data-id="${esc(id)}"><div class="num">${S.order.indexOf(id) + 1}</div><div class="body"><div class="addr">${esc(S.stops[id].street)}</div><div class="meta">${esc(S.stops[id].bairro)} · ${S.stops[id].n} pac.</div><div class="acts"><button data-act="restore" data-id="${esc(id)}">Restaurar na rota</button></div></div></div>`,
+          )
+          .join("");
     }
     $("#list").innerHTML = html;
   }
@@ -1654,20 +1744,27 @@
     const c = S.bagCfg,
       bagOf = {};
     if (c.mode === "digito") {
-      S.order.forEach((id) => {
-        const n = houseNumber(id);
-        bagOf[id] = n ? n[0] : "?";
-      });
+      S.order
+        .filter((i) => !S.rem[i])
+        .forEach((id) => {
+          const n = houseNumber(id);
+          bagOf[id] = n ? n[0] : "?";
+        });
     } else {
-      const total = S.ids.reduce((a, i) => a + S.stops[i].n, 0),
+      const total = S.ids.reduce(
+          (a, i) => a + (S.rem[i] ? 0 : S.stops[i].n),
+          0,
+        ),
         nb = Math.max(1, Math.min(20, Math.round(c.n) || 1)),
         target = total / nb;
       let cum = 0;
-      S.order.forEach((id) => {
-        const n = S.stops[id].n;
-        bagOf[id] = Math.min(nb, Math.floor((cum + n / 2) / target) + 1);
-        cum += n;
-      });
+      S.order
+        .filter((i) => !S.rem[i])
+        .forEach((id) => {
+          const n = S.stops[id].n;
+          bagOf[id] = Math.min(nb, Math.floor((cum + n / 2) / target) + 1);
+          cum += n;
+        });
     }
     S.bagOf = bagOf;
     save();
@@ -2157,7 +2254,41 @@
         save();
         render();
       });
-    } else if (a === "navapp") {
+    } else if (a === "rmstop") {
+      if (isFin(id)) return;
+      S.rem[id] = true;
+      S.confirmFor = null;
+      S.failFor = null;
+      if (S.lastDone === id) S.lastDone = null;
+      save();
+      render();
+      fitFocus();
+      toastAct("Parada removida da rota.", "Desfazer", () => {
+        delete S.rem[id];
+        save();
+        render();
+        fitFocus();
+      });
+    } else if (a === "restore") {
+      delete S.rem[id];
+      save();
+      render();
+      fitFocus();
+      toast("Parada de volta na rota.");
+    } else if (a === "editstop") openEdit(id);
+    else if (a === "edsave") saveEdit(id);
+    else if (a === "dlgclose") closeDlg();
+    else if (a === "fixaddr") moveStart(id);
+    else if (a === "movegps") {
+      if (S.me && MOVE.mk) {
+        MOVE.ll = { lat: S.me.lat, lon: S.me.lon };
+        MOVE.mk.setLatLng([S.me.lat, S.me.lon]);
+        map.setView([S.me.lat, S.me.lon], 18);
+        renderMove();
+      } else toast("Sem GPS agora. Toque no mapa no lugar certo.");
+    } else if (a === "moveok") moveApply();
+    else if (a === "movecancel") moveEnd();
+    else if (a === "navapp") {
       navStart(id);
     } else if (a === "navstop") navStop();
     else if (a === "navvoice") {
@@ -2359,6 +2490,7 @@
     work(async () => {
       S.done = {};
       S.fail = {};
+      S.rem = {};
       S.times = {};
       S.lastDone = null;
       await prepare();
@@ -2461,8 +2593,8 @@
       }
     });
   }
-  ["#now", "#list", "#report", "#bags", "#navbar"].forEach((s) =>
-    delegate($(s)),
+  ["#now", "#list", "#report", "#bags", "#navbar", "#movebar", "#dlg"].forEach(
+    (s) => delegate($(s)),
   );
   $("#bags").addEventListener("change", (e) => {
     if (!S) return;
@@ -2859,6 +2991,123 @@
     el.innerHTML = `<div class="navmain"><div class="navic">${f.ic}</div><div><div class="navd">${fmtM(dn)}</div><div class="navtx">${esc(f.tx)}</div></div></div>
     <div class="navrow"><span class="meta">Falta ${fmtM(rem)} · ${fmtDur(sec / 60)} · chega ${hhmm(nowSec() + sec)}</span>
     <button data-act="navvoice">${NAV.voice ? "🔊" : "🔇"}</button>${NAV.follow ? "" : '<button data-act="navfollow">Seguir</button>'}<button data-act="navstop">Encerrar</button></div>`;
+  }
+
+  /* ---------- editar / consertar endereço ---------- */
+  const MOVE = { id: null, mk: null, ll: null };
+  function saveFix(id, patch) {
+    const FX = store.get("rota:fix") || {};
+    FX[id] = Object.assign(FX[id] || {}, patch);
+    store.set("rota:fix", FX);
+    store.set("rota:last", {
+      name: S.name,
+      sig: S.sig,
+      stops: S.stops,
+      skipped: S.skipped,
+      total: S.total,
+    });
+  }
+  function openDlg(html) {
+    $("#dlgbox").innerHTML = html;
+    $("#dlg").classList.remove("hidden");
+  }
+  function closeDlg() {
+    $("#dlg").classList.add("hidden");
+    $("#dlgbox").innerHTML = "";
+  }
+  function openEdit(id) {
+    const s = S.stops[id];
+    openDlg(`<h2>Editar parada ${S.order.indexOf(id) + 1}</h2>
+    <label class="fld">Rua e número<input id="edStreet" value="${esc(s.street)}"></label>
+    <label class="fld">Bairro<input id="edBairro" value="${esc(s.bairro || "")}"></label>
+    <label class="fld">Referência / complemento (ex.: casa roxa, portão azul)<textarea id="edObs" rows="3">${esc(s.obs.join(" | "))}</textarea></label>
+    <p class="hint">Vale também para os próximos dias, para este mesmo endereço.</p>
+    <div class="acts"><button class="ok" data-act="edsave" data-id="${esc(id)}">Salvar</button><button data-act="dlgclose">Cancelar</button></div>`);
+  }
+  function saveEdit(id) {
+    const s = S.stops[id],
+      st = $("#edStreet").value.trim(),
+      bb = $("#edBairro").value.trim(),
+      ob = $("#edObs")
+        .value.split("|")
+        .map((x) => x.trim())
+        .filter(Boolean);
+    if (!st) {
+      toast("A rua não pode ficar vazia.");
+      return;
+    }
+    s.street = st;
+    s.bairro = bb;
+    s.obs = ob;
+    saveFix(id, { street: st, bairro: bb, obs: ob });
+    closeDlg();
+    save();
+    render();
+    toast("Parada atualizada.");
+  }
+  function moveStart(id) {
+    if (!map) return;
+    map.closePopup();
+    closePanel();
+    moveEnd(true);
+    const s = S.stops[id];
+    MOVE.id = id;
+    MOVE.ll = null;
+    MOVE.mk = L.marker([s.lat, s.lon], {
+      draggable: true,
+      icon: pinIcon("✎", "now", 36, 0),
+      zIndexOffset: 3000,
+    }).addTo(map);
+    MOVE.mk.on("dragend", () => {
+      const p = MOVE.mk.getLatLng();
+      MOVE.ll = { lat: p.lat, lon: p.lng };
+      renderMove();
+    });
+    map.setView([s.lat, s.lon], Math.max(map.getZoom(), 17));
+    renderMove();
+  }
+  function moveEnd(silent) {
+    if (MOVE.mk && map) map.removeLayer(MOVE.mk);
+    MOVE.id = null;
+    MOVE.mk = null;
+    MOVE.ll = null;
+    const el = $("#movebar");
+    if (el) {
+      el.classList.add("hidden");
+      el.innerHTML = "";
+    }
+    if (!silent && S) render();
+  }
+  function renderMove() {
+    const el = $("#movebar");
+    if (!el || !MOVE.id) return;
+    const s = S.stops[MOVE.id];
+    el.classList.remove("hidden");
+    el.innerHTML = `<b>Consertar parada ${S.order.indexOf(MOVE.id) + 1}</b><div class="meta">${esc(s.street)}</div>
+    <div class="meta">Arraste o pino ou toque no mapa onde a casa realmente fica.</div>
+    <div class="navrow"><button data-act="movegps">📍 Estou aqui</button><button class="ok" data-act="moveok" ${MOVE.ll ? "" : "disabled"}>Confirmar</button><button data-act="movecancel">Cancelar</button></div>`;
+  }
+  function moveApply() {
+    const id = MOVE.id,
+      ll = MOVE.ll;
+    if (!id || !ll) return;
+    const s = S.stops[id];
+    s.lat = ll.lat;
+    s.lon = ll.lon;
+    saveFix(id, { lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6) });
+    moveEnd(true);
+    S.M = null;
+    S.SV = null;
+    S.snap = null;
+    S.legs = {};
+    store.del("rotaM:" + S.sig);
+    work(async () => {
+      await prepare();
+      toast("Recalculando…");
+      await sleep(60);
+      S.order = doneList().concat(optimize(curOrigin(), pending()));
+      toast("Endereço corrigido. Vale também para os próximos dias.");
+    }, true);
   }
 
   /* ---------- ao abrir: retoma a última rota, se houver ---------- */

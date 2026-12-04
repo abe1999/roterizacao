@@ -56,6 +56,7 @@
     toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const APP_VERSION = "v17 · 04/12";
   const store = {
     get(k) {
       try {
@@ -921,6 +922,7 @@
             t: Date.now(),
           };
           updateMe();
+          if (NAV.on) navTick();
         },
         () => {},
         { enableHighAccuracy: true, maximumAge: 5000 },
@@ -1108,6 +1110,12 @@
   /* ---------- mapa ---------- */
   function initMap() {
     map = L.map("map", { zoomControl: false, attributionControl: false });
+    map.on("dragstart", () => {
+      if (NAV.on && NAV.follow) {
+        NAV.follow = false;
+        renderNav();
+      }
+    });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
     }).addTo(map);
@@ -1241,7 +1249,8 @@
   const mapsUrl = (s) =>
     `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving`;
   const navUrl = (s) => (cfg.nav === "maps" ? mapsUrl(s) : wazeUrl(s));
-  const navName = () => (cfg.nav === "maps" ? "Google Maps" : "Waze");
+  const navName = () =>
+    cfg.nav === "maps" ? "Google Maps" : cfg.nav === "app" ? "no app" : "Waze";
   function multiMapsUrl(ids) {
     const pts = ids.slice(0, 9).map((i) => S.stops[i]);
     const last = pts[pts.length - 1],
@@ -1462,11 +1471,12 @@
     ${mates(id)}
     ${fl.length ? `<div class="flag">⚠ ${esc(fl[0])}</div>` : ""}
     <div class="bigrow">
-      <a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar (${navName()})</a>
+      ${cfg.nav === "app" ? `<button class="primary" data-act="navapp" data-id="${esc(id)}">${NAV.on && NAV.id === id ? "Navegando…" : "Navegar no app"}</button>` : `<a class="btn primary" href="${navUrl(s)}" target="_blank" rel="noopener">Navegar (${navName()})</a>`}
       <button class="ok" data-act="done" data-id="${esc(id)}">Entregue</button>
     </div>
     <div class="acts">
       <button data-act="failmenu" data-id="${esc(id)}">Não entreguei</button>
+      ${cfg.nav === "app" ? `<a class="btn" href="${wazeUrl(s)}" target="_blank" rel="noopener">Waze</a>` : `<button data-act="navapp" data-id="${esc(id)}">🧭 No app</button>`}
       ${pen.length > 1 ? `<button data-act="skip" data-id="${esc(id)}">Pular</button>` : ""}
       <button data-act="notesheet" data-id="${esc(id)}">Anotar</button>
       ${contactBtns(s)}
@@ -1902,6 +1912,7 @@
     $("#prefInfo").textContent = n
       ? `${n} ajuste(s) de ordem guardados, usados para sugerir rotas melhores com os mesmos endereços.`
       : "Nenhum ajuste guardado ainda. Quando você mover uma parada na mão, o app aprende.";
+    $("#prefInfo").textContent += "  ·  Versão do app: " + APP_VERSION;
   }
   function render(fit) {
     renderStats();
@@ -1962,7 +1973,11 @@
     render();
     fitFocus();
     const nx = pending()[0];
-    if (cfg.auto && nx) {
+    if (NAV.on && nx && nx !== NAV.id) {
+      navStart(nx);
+      return;
+    }
+    if (cfg.auto && cfg.nav !== "app" && nx) {
       try {
         window.open(navUrl(S.stops[nx]), "_blank");
       } catch (e) {}
@@ -2142,6 +2157,18 @@
         save();
         render();
       });
+    } else if (a === "navapp") {
+      navStart(id);
+    } else if (a === "navstop") navStop();
+    else if (a === "navvoice") {
+      NAV.voice = !NAV.voice;
+      if (!NAV.voice && window.speechSynthesis) speechSynthesis.cancel();
+      else say("Voz ligada");
+      renderNav();
+    } else if (a === "navfollow") {
+      NAV.follow = true;
+      if (S.me && map) map.setView([S.me.lat, S.me.lon], 17);
+      renderNav();
     } else if (a === "undo") {
       undo(id);
       S.confirmFor = null;
@@ -2434,7 +2461,9 @@
       }
     });
   }
-  ["#now", "#list", "#report", "#bags"].forEach((s) => delegate($(s)));
+  ["#now", "#list", "#report", "#bags", "#navbar"].forEach((s) =>
+    delegate($(s)),
+  );
   $("#bags").addEventListener("change", (e) => {
     if (!S) return;
     if (e.target.id === "bagMode") {
@@ -2519,9 +2548,317 @@
     $("#btnInstall").classList.add("hidden");
   });
   if ("serviceWorker" in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (had && !reloaded) {
+        reloaded = true;
+        location.reload();
+      }
+    });
     window.addEventListener("load", () =>
-      navigator.serviceWorker.register("sw.js").catch(() => {}),
+      navigator.serviceWorker
+        .register("sw.js")
+        .then((r) => {
+          r.update();
+          setInterval(() => r.update(), 600000);
+        })
+        .catch(() => {}),
     );
+  }
+
+  /* ---------- navegação dentro do app ---------- */
+  const NAV = {
+    on: false,
+    id: null,
+    steps: [],
+    geom: [],
+    si: 0,
+    off: 0,
+    voice: true,
+    follow: true,
+    arrived: false,
+    t: 0,
+    spoken: {},
+  };
+  let navLine = null;
+  function say(t) {
+    if (!NAV.voice || !window.speechSynthesis) return;
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(t);
+      u.lang = "pt-BR";
+      u.rate = 1.05;
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  function onName(nm) {
+    return nm
+      ? (/^(rua|avenida|av|travessa|estrada|alameda|via|rodovia|praça|viela|linha)\b/i.test(
+          nm,
+        )
+          ? " na "
+          : " em ") + nm
+      : "";
+  }
+  function stepInfo(st) {
+    const m = st.maneuver || {},
+      t = m.type,
+      mod = m.modifier || "",
+      nm = st.name || "",
+      on = onName(nm);
+    const SIDE = {
+      left: "à esquerda",
+      right: "à direita",
+      "slight left": "levemente à esquerda",
+      "slight right": "levemente à direita",
+      "sharp left": "fechado à esquerda",
+      "sharp right": "fechado à direita",
+    };
+    const ICON = {
+      left: "←",
+      right: "→",
+      "slight left": "↖",
+      "slight right": "↗",
+      "sharp left": "↙",
+      "sharp right": "↘",
+      straight: "↑",
+      uturn: "↩",
+    };
+    const ic = ICON[mod] || "↑";
+    if (t === "arrive")
+      return {
+        ic: "⚑",
+        tx: "Você chegou ao destino" + (SIDE[mod] ? ` (${SIDE[mod]})` : ""),
+        vz: "Você chegou ao destino",
+      };
+    if (t === "depart") return { ic: "↑", tx: "Siga" + on, vz: "Siga" + on };
+    if (mod === "uturn")
+      return { ic: "↩", tx: "Faça o retorno" + on, vz: "Faça o retorno" };
+    if (t === "roundabout" || t === "rotary" || t === "roundabout turn") {
+      const x = m.exit
+        ? `Na rotatória, pegue a ${m.exit}ª saída`
+        : "Entre na rotatória";
+      return { ic: "⟳", tx: x + on, vz: x };
+    }
+    if (t === "exit roundabout" || t === "exit rotary")
+      return { ic: "⟳", tx: "Saia da rotatória" + on, vz: "Saia da rotatória" };
+    if (t === "fork") {
+      const x = "Mantenha-se " + (SIDE[mod] || "em frente");
+      return { ic, tx: x + on, vz: x };
+    }
+    if (t === "merge") {
+      const x = "Entre " + (SIDE[mod] || "na via");
+      return { ic, tx: x + on, vz: x };
+    }
+    if ((t === "new name" || t === "continue") && (!mod || mod === "straight"))
+      return { ic: "↑", tx: "Continue" + on, vz: "Continue" + on };
+    if (!mod || mod === "straight")
+      return { ic: "↑", tx: "Siga em frente" + on, vz: "Siga em frente" + on };
+    const x = "Vire " + SIDE[mod];
+    return { ic, tx: x + on, vz: x + on };
+  }
+  const fmtM = (m) =>
+    m >= 1000
+      ? (m / 1000).toFixed(1).replace(".", ",") + " km"
+      : (m >= 100 ? Math.round(m / 10) * 10 : Math.round(m / 5) * 5) + " m";
+  const hm = (a, b) => hav(a, b) * 1000;
+  const mloc = (st) => ({
+    lat: st.maneuver.location[1],
+    lon: st.maneuver.location[0],
+  });
+  async function navRoute() {
+    const a = S.me,
+      b = S.stops[NAV.id];
+    const r = await fetch(
+      `${OSRM}/route/v1/driving/${a.lon.toFixed(6)},${a.lat.toFixed(6)};${b.lon.toFixed(6)},${b.lat.toFixed(6)}?overview=full&steps=true&geometries=geojson&continue_straight=false`,
+    );
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    if (j.code !== "Ok" || !j.routes[0]) throw new Error(j.code);
+    const rt = j.routes[0];
+    NAV.steps = rt.legs[0].steps;
+    NAV.geom = rt.geometry.coordinates.map((c) => ({ lat: c[1], lon: c[0] }));
+    NAV.dist = rt.distance;
+    NAV.dur = rt.duration;
+    NAV.si = 0;
+    NAV.off = 0;
+    NAV.spoken = {};
+    NAV.t = Date.now();
+    NAV.arrived = false;
+    if (map) {
+      if (navLine) map.removeLayer(navLine);
+      navLine = L.polyline(
+        NAV.geom.map((g) => [g.lat, g.lon]),
+        { color: "#1a73e8", weight: 7, opacity: 0.85 },
+      ).addTo(map);
+    }
+  }
+  async function navStart(id) {
+    if (!S.me || Date.now() - S.me.t > 120000) {
+      toast("Buscando GPS…");
+      const me = await getPosOnce(9000);
+      if (!me) {
+        toast("Sem GPS. Ligue a localização do aparelho.");
+        return;
+      }
+      S.me = { lat: me.lat, lon: me.lon, t: Date.now() };
+      updateMe();
+    }
+    NAV.on = true;
+    NAV.id = id;
+    NAV.follow = true;
+    wake();
+    try {
+      await navRoute();
+    } catch (e) {
+      NAV.on = false;
+      renderNav();
+      toast(
+        "Não consegui traçar a rota agora (sem internet ou servidor ocupado). Use o " +
+          (cfg.nav === "maps" ? "Google Maps" : "Waze") +
+          ".",
+      );
+      return;
+    }
+    const f = stepInfo(NAV.steps[0]);
+    say("Navegação iniciada. " + f.vz);
+    renderNav();
+    navTick();
+  }
+  function navStop() {
+    NAV.on = false;
+    if (window.speechSynthesis)
+      try {
+        speechSynthesis.cancel();
+      } catch (e) {}
+    if (map && navLine) {
+      map.removeLayer(navLine);
+      navLine = null;
+    }
+    renderNav();
+    render();
+  }
+  function offRoute() {
+    const me = S.me,
+      k = Math.cos((me.lat * Math.PI) / 180) * 111320,
+      g = NAV.geom;
+    let best = 1e9;
+    for (let i = 0; i < g.length - 1; i++) {
+      const ax = (g[i].lon - me.lon) * k,
+        ay = (g[i].lat - me.lat) * 110540,
+        bx = (g[i + 1].lon - me.lon) * k,
+        by = (g[i + 1].lat - me.lat) * 110540;
+      const dx = bx - ax,
+        dy = by - ay,
+        l2 = dx * dx + dy * dy,
+        t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+  let navBusy = false;
+  async function navTick() {
+    if (!NAV.on || !S || !S.me || !NAV.steps.length) return;
+    if (isFin(NAV.id)) {
+      const nx = pending()[0];
+      if (nx && nx !== NAV.id) {
+        NAV.id = nx;
+        navBusy = true;
+        try {
+          await navRoute();
+          say("Próxima parada");
+        } catch (e) {}
+        navBusy = false;
+        renderNav();
+      } else {
+        navStop();
+      }
+      return;
+    }
+    const me = S.me,
+      dest = S.stops[NAV.id],
+      dd = hm(me, dest);
+    if (!NAV.arrived && dd < 35) {
+      NAV.arrived = true;
+      say("Você chegou ao destino");
+      renderNav();
+      return;
+    }
+    if (NAV.arrived) {
+      renderNav();
+      return;
+    }
+    const st = NAV.steps;
+    while (NAV.si + 1 < st.length - 1 && hm(me, mloc(st[NAV.si + 1])) < 28)
+      NAV.si++;
+    const nxt = st[Math.min(NAV.si + 1, st.length - 1)],
+      dn = hm(me, mloc(nxt)),
+      f = stepInfo(nxt),
+      key = NAV.si + 1;
+    if (dn <= 60 && !NAV.spoken[key + "n"]) {
+      NAV.spoken[key + "n"] = 1;
+      NAV.spoken[key + "f"] = 1;
+      say(f.vz.replace(/^/, "Agora, ").replace("Agora, Você", "Você"));
+    } else if (dn <= 230 && !NAV.spoken[key + "f"]) {
+      NAV.spoken[key + "f"] = 1;
+      say(
+        "Em " + fmtM(dn) + ", " + f.vz.charAt(0).toLowerCase() + f.vz.slice(1),
+      );
+    }
+    if (!navBusy && Date.now() - NAV.t > 12000) {
+      if (offRoute() > 60) {
+        NAV.off++;
+      } else NAV.off = 0;
+      if (NAV.off >= 3) {
+        navBusy = true;
+        NAV.off = 0;
+        say("Recalculando");
+        try {
+          await navRoute();
+        } catch (e) {}
+        navBusy = false;
+      }
+    }
+    if (NAV.follow && map)
+      map.setView([me.lat, me.lon], Math.max(map.getZoom(), 17), {
+        animate: true,
+      });
+    renderNav();
+  }
+  function renderNav() {
+    const el = $("#navbar");
+    if (!el) return;
+    if (!NAV.on) {
+      el.classList.add("hidden");
+      el.innerHTML = "";
+      return;
+    }
+    el.classList.remove("hidden");
+    const st = NAV.steps,
+      me = S.me;
+    if (!st.length || !me) {
+      el.innerHTML = "<b>Traçando rota…</b>";
+      return;
+    }
+    const dest = S.stops[NAV.id];
+    if (NAV.arrived) {
+      el.innerHTML = `<div class="navmain"><div class="navic">⚑</div><div><div class="navtx">Você chegou</div><div class="meta">${esc(dest.street)}</div></div></div>
+      <div class="navrow"><button data-act="navstop">Encerrar</button></div>`;
+      return;
+    }
+    const nxt = st[Math.min(NAV.si + 1, st.length - 1)],
+      f = stepInfo(nxt),
+      dn = hm(me, mloc(nxt));
+    let rem = dn;
+    for (let i = NAV.si + 1; i < st.length; i++) rem += st[i].distance || 0;
+    rem = Math.max(rem - (nxt.distance || 0), dn);
+    const left = Math.min(rem, NAV.dist) / (NAV.dist || 1),
+      sec = NAV.dur * left;
+    el.innerHTML = `<div class="navmain"><div class="navic">${f.ic}</div><div><div class="navd">${fmtM(dn)}</div><div class="navtx">${esc(f.tx)}</div></div></div>
+    <div class="navrow"><span class="meta">Falta ${fmtM(rem)} · ${fmtDur(sec / 60)} · chega ${hhmm(nowSec() + sec)}</span>
+    <button data-act="navvoice">${NAV.voice ? "🔊" : "🔇"}</button>${NAV.follow ? "" : '<button data-act="navfollow">Seguir</button>'}<button data-act="navstop">Encerrar</button></div>`;
   }
 
   /* ---------- ao abrir: retoma a última rota, se houver ---------- */

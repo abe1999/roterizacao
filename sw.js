@@ -1,5 +1,5 @@
 // Service worker: guarda o app para abrir offline e guarda os mapas já vistos.
-const VERSION = "rota-v15";
+const VERSION = "rota-v17";
 const SHELL = [
   "./",
   "index.html",
@@ -68,16 +68,27 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (url.origin === location.origin) {
+    // Rede primeiro (pega sempre a versão nova); se estiver sem internet ou lento, usa o que está guardado.
     e.respondWith(
-      caches.match(req, { ignoreSearch: true }).then((hit) => {
-        const net = fetch(req)
-          .then((r) => {
-            if (r.ok) caches.open(VERSION).then((c) => c.put(req, r.clone()));
+      (async () => {
+        const cache = await caches.open(VERSION);
+        try {
+          const r = await Promise.race([
+            fetch(req, { cache: "no-cache" }),
+            new Promise((_, rej) =>
+              setTimeout(() => rej(new Error("lento")), 4000),
+            ),
+          ]);
+          if (r && r.ok) {
+            cache.put(req, r.clone());
             return r;
-          })
-          .catch(() => hit);
-        return hit || net;
-      }),
+          }
+          throw new Error("http");
+        } catch (err) {
+          const hit = await caches.match(req, { ignoreSearch: true });
+          return hit || fetch(req);
+        }
+      })(),
     );
   }
 });

@@ -879,3 +879,60 @@ body.big #sheet .addr {
   min-height: 36px;
   flex: none;
 }
+
+/* v5 */
+html,
+body {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+}
+#navbar {
+  position: absolute;
+  left: 8px;
+  right: 62px;
+  top: 8px;
+  z-index: 1000;
+  background: rgba(20, 28, 40, 0.94);
+  color: #fff;
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+#navbar.hidden {
+  display: none;
+}
+#navbar .meta {
+  color: #cfd8e3;
+}
+.navmain {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.navic {
+  font-size: 44px;
+  line-height: 1;
+  width: 54px;
+  text-align: center;
+}
+.navd {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.navtx {
+  font-size: 17px;
+  line-height: 1.2;
+}
+.navrow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.navrow button {
+  min-height: 38px;
+  padding: 0 12px;
+}

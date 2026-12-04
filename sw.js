@@ -1,6 +1,6 @@
 // Service worker do Rota: guarda o app para abrir sem internet.
 // Troque o número da VERSION a cada atualização de qualquer arquivo.
-const VERSION = "rota-v19";
+const VERSION = "rota-v20";
 const TILES = "rota-tiles";
 const SHELL = [
   "./",

@@ -56,7 +56,7 @@
     toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const APP_VERSION = "v19 · 04/12";
+  const APP_VERSION = "v20 · 04/12";
   const store = {
     get(k) {
       try {
@@ -112,7 +112,7 @@
       svc: 2,
       startAt: "",
       awake: true,
-      map: "auto",
+      map: "dark",
     },
     store.get("rota:cfg") || {},
   );
@@ -187,18 +187,38 @@
     store.set("rota:ledger", L);
     const d = dayStats(),
       h = store.get("rota:hist") || [],
-      date = new Date().toLocaleDateString("pt-BR");
+      date = new Date().toLocaleDateString("pt-BR"),
+      k = todayKey() + "|" + S.sig;
     if (d.okPk || d.badPk) {
+      const tot = S.ids.reduce((a, i) => a + (S.rem[i] ? 0 : S.stops[i].n), 0),
+        pc = typeof paceCalc === "function" ? paceCalc() : null;
       const rec = {
-          date,
-          ok: d.okPk,
-          fail: d.badPk,
-          min: d.mins != null ? Math.round(d.mins) : null,
-        },
-        i = h.findIndex((x) => x.date === date);
+        k,
+        date,
+        name: S.name || "",
+        stops: S.ids.filter((i) => !S.rem[i]).length,
+        pk: tot,
+        ok: d.okPk,
+        fail: d.badPk,
+        pend: Math.max(0, tot - d.okPk - d.badPk),
+        min: d.mins != null ? Math.round(d.mins) : null,
+        t0: d.first,
+        t1: d.last,
+        delay: pc && pc.pairs >= 3 ? Math.round(pc.delay / 60) : null,
+        fails: d.badList
+          .slice(0, 40)
+          .map((f) => ({
+            a: f.street,
+            b: f.bairro,
+            r: f.reason,
+            n: f.n,
+            o: f.note || "",
+          })),
+      };
+      const i = h.findIndex((x) => x.k === k);
       if (i >= 0) h[i] = rec;
       else h.push(rec);
-      store.set("rota:hist", h.slice(-30));
+      store.set("rota:hist", h.slice(-60));
     }
   }
   function getL() {
@@ -236,6 +256,7 @@
       done: S.done,
       fail: S.fail,
       rem: S.rem,
+      celebrated: !!S.celebrated,
       times: S.times,
       cons: S.cons,
       start: S.start,
@@ -954,11 +975,7 @@
     if (document.visibilityState === "visible" && S) wake();
   });
   function applyMapTheme() {
-    const dark =
-      cfg.map === "dark" ||
-      (cfg.map === "auto" &&
-        window.matchMedia &&
-        matchMedia("(prefers-color-scheme: dark)").matches);
+    const dark = cfg.map !== "light";
     $("#map").classList.toggle("darkmap", dark);
   }
   if (window.matchMedia)
@@ -1023,6 +1040,7 @@
       S.done = sv.done || {};
       S.fail = sv.fail || {};
       S.rem = sv.rem || {};
+      S.celebrated = !!sv.celebrated;
       S.failNote = sv.failNote || {};
       S.where = sv.where || {};
       S.bagOf = sv.bagOf || {};
@@ -1042,7 +1060,6 @@
       skipped: parsed.skipped,
       total: parsed.total,
     });
-    $("#intro").classList.add("hidden");
     $("#app").classList.remove("hidden");
     document.body.classList.add("app-mode");
     applyMapTheme();
@@ -2058,6 +2075,7 @@
     S.confirmFor = null;
   }
   function undo(id) {
+    S.celebrated = false;
     delete S.done[id];
     delete S.fail[id];
     delete S.failNote[id];
@@ -2070,6 +2088,15 @@
     render();
     fitFocus();
     const nx = pending()[0];
+    if (!nx && S.ids.some((i) => S.done[i] || S.fail[i])) {
+      if (NAV.on) navStop();
+      if (!S.celebrated) {
+        S.celebrated = true;
+        save();
+        showCongrats();
+      }
+      return;
+    }
     if (NAV.on && nx && nx !== NAV.id) {
       navStart(nx);
       return;
@@ -2288,6 +2315,17 @@
       } else toast("Sem GPS agora. Toque no mapa no lugar certo.");
     } else if (a === "moveok") moveApply();
     else if (a === "movecancel") moveEnd();
+    else if (a === "homeresume") {
+      hideHome();
+    } else if (a === "homesummary" || a === "congsummary") {
+      closeDlg();
+      hideHome();
+      openPanel("rep");
+      renderReport();
+    } else if (a === "conghome") {
+      closeDlg();
+      showHome();
+    } else if (a === "histopen") openHistDay(+id);
     else if (a === "navapp") {
       navStart(id);
     } else if (a === "navstop") navStop();
@@ -2517,8 +2555,15 @@
     $("#intro").classList.remove("hidden");
     $("#file").value = "";
   }
-  $("#btnNew").addEventListener("click", newFile);
-  $("#btnNew2").addEventListener("click", newFile);
+  $("#btnNew").addEventListener("click", () => {
+    closePanel();
+    showHome();
+  });
+  $("#btnNew2").addEventListener("click", () => {
+    closePanel();
+    showHome();
+  });
+  $("#btnHome").addEventListener("click", () => showHome());
   $("#btnCopy").addEventListener("click", () => {
     const t =
       "Ordem\tCódigo\tEndereço\n" +
@@ -2593,9 +2638,16 @@
       }
     });
   }
-  ["#now", "#list", "#report", "#bags", "#navbar", "#movebar", "#dlg"].forEach(
-    (s) => delegate($(s)),
-  );
+  [
+    "#now",
+    "#list",
+    "#report",
+    "#bags",
+    "#navbar",
+    "#movebar",
+    "#dlg",
+    "#home",
+  ].forEach((s) => delegate($(s)));
   $("#bags").addEventListener("change", (e) => {
     if (!S) return;
     if (e.target.id === "bagMode") {
@@ -3110,6 +3162,124 @@
     }, true);
   }
 
+  /* ---------- tela inicial, histórico e parabéns ---------- */
+  const WD = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  function parseDay(r) {
+    const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(r.k || "");
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+    const n = /(\d+)\/(\d+)\/(\d+)/.exec(r.date || "");
+    return n ? new Date(+n[3], +n[2] - 1, +n[1]) : null;
+  }
+  function dayLabel(r) {
+    const d = parseDay(r);
+    return d
+      ? WD[d.getDay()].toUpperCase() +
+          ", " +
+          String(d.getDate()).padStart(2, "0") +
+          "/" +
+          String(d.getMonth() + 1).padStart(2, "0")
+      : r.date || "";
+  }
+  function hideHome() {
+    document.body.classList.add("app-mode");
+    $("#app").classList.remove("hidden");
+    if (map) {
+      setTimeout(() => {
+        map.invalidateSize();
+        render(true);
+      }, 50);
+    }
+  }
+  function showHome() {
+    closeDlg();
+    closePanel();
+    document.body.classList.remove("app-mode");
+    $("#app").classList.add("hidden");
+    renderHome();
+    window.scrollTo(0, 0);
+  }
+  function renderHome() {
+    const el = $("#homeNow");
+    let h = "";
+    if (S && S.order && S.order.length) {
+      const total = S.order.filter((i) => !S.rem[i]).length,
+        pend = pending().length,
+        fin = total - pend,
+        pct = total ? Math.round((fin * 100) / total) : 0;
+      if (pend > 0) {
+        h = `<div class="card hero"><div class="lbl">ROTA EM ANDAMENTO</div><div class="big">${fin} <small>de ${total} paradas</small></div>
+        <div class="bar"><i style="width:${pct}%"></i></div><div class="meta">${esc(S.name || "")}</div>
+        <div class="row" style="margin-top:12px"><button class="primary wide" data-act="homeresume">▶ Continuar rota</button></div></div>`;
+      } else {
+        const d = dayStats();
+        h = `<div class="card hero done"><div class="lbl">ROTA CONCLUÍDA ✓</div><div class="big">${d.okPk} <small>pacotes entregues${d.badPk ? ` · ${d.badPk} não entregues` : ""}</small></div>
+        <div class="meta">${esc(S.name || "")}</div>
+        <div class="row" style="margin-top:12px"><button class="primary" data-act="homesummary">Ver resumo do dia</button><button data-act="homeresume">Abrir a rota</button></div></div>`;
+      }
+    }
+    el.innerHTML = h;
+    // pendências de dias anteriores
+    const L = store.get("rota:ledger") || {},
+      t = todayKey(),
+      pend = Object.entries(L).filter(
+        ([tn, e]) => e.d < t && e.s !== "ok" && e.s !== "rem",
+      );
+    $("#homePend").innerHTML = pend.length
+      ? `<details class="card pendcard"><summary><b>${pend.length}</b> pacote(s) de dias anteriores sem entrega registrada</summary>` +
+        pend
+          .sort((a, b) => (a[1].d < b[1].d ? 1 : -1))
+          .slice(0, 40)
+          .map(
+            ([tn, e]) =>
+              `<div class="stop"><div class="body"><div class="addr">${esc(e.a || "")}</div><div class="meta">${esc(e.b || "")} · ${esc(dmy(e.d))} · <b>${e.s === "fail" ? esc(e.r || "não entregue") : "não marcado"}</b></div><div class="tn">${esc(tn)}</div></div></div>`,
+          )
+          .join("") +
+        `</details>`
+      : "";
+    // histórico
+    const hist = (store.get("rota:hist") || []).slice().reverse();
+    $("#homeHist").innerHTML = hist.length
+      ? hist
+          .map((r, i) => {
+            const tot = (r.ok || 0) + (r.fail || 0) + (r.pend || 0),
+              pct = tot ? Math.round(((r.ok || 0) * 100) / tot) : 0;
+            return `<button class="hday" data-act="histopen" data-id="${i}"><div class="hd"><b>${esc(dayLabel(r))}</b><span class="meta">${r.min != null ? fmtDur(r.min) : ""}</span></div>
+      <div class="hn"><span class="g">${r.ok || 0}</span> entregues${r.fail ? ` · <span class="r">${r.fail}</span> não entregues` : ""}${r.pend ? ` · <span class="y">${r.pend}</span> sem marcar` : ""}</div>
+      <div class="bar"><i style="width:${pct}%"></i></div></button>`;
+          })
+          .join("")
+      : '<p class="hint">Ainda não há dias salvos. Eles aparecem aqui conforme você marca as entregas.</p>';
+  }
+  function openHistDay(i) {
+    const hist = (store.get("rota:hist") || []).slice().reverse(),
+      r = hist[i];
+    if (!r) return;
+    const tot = (r.ok || 0) + (r.fail || 0) + (r.pend || 0);
+    const st = [
+      ["Entregues", r.ok || 0],
+      ["Não entregues", r.fail || 0],
+      ["Sem marcar", r.pend || 0],
+      ["Paradas", r.stops || "—"],
+    ];
+    openDlg(`<h2>${esc(dayLabel(r))}</h2><div class="meta">${esc(r.name || "")}</div>
+    <div class="kpis">${st.map((x) => `<div><b>${x[1]}</b><span>${x[0]}</span></div>`).join("")}</div>
+    ${r.min != null ? `<p>Tempo de rota: <b>${fmtDur(r.min)}</b>${r.t0 ? ` (das ${clock(r.t0)} às ${clock(r.t1)})` : ""}</p>` : ""}
+    ${r.delay != null ? `<p>Ritmo: <b>${Math.abs(r.delay) < 3 ? "dentro do previsto" : r.delay > 0 ? r.delay + " min atrás do previsto" : -r.delay + " min adiantado"}</b></p>` : ""}
+    ${r.fails && r.fails.length ? `<h2 style="margin-top:10px">Não entregues</h2>` + r.fails.map((f) => `<div class="stop"><div class="body"><div class="addr">${esc(f.a)}</div><div class="meta">${esc(f.b || "")} · <b>${esc(f.r || "")}</b>${f.n > 1 ? " · " + f.n + " pacotes" : ""}</div>${f.o ? `<div class="obs">${esc(f.o)}</div>` : ""}</div></div>`).join("") : tot ? '<p class="meta">Nenhuma entrega falhou.</p>' : ""}
+    <div class="acts" style="margin-top:12px"><button data-act="dlgclose">Fechar</button></div>`);
+  }
+  function showCongrats() {
+    const d = dayStats(),
+      pc = paceCalc(),
+      n = S.order.filter((i) => !S.rem[i]).length;
+    const dm = Math.round(pc.delay / 60);
+    openDlg(`<div class="cong"><div class="thumb">👍</div><h2>Rota concluída!</h2><p class="meta">Parabéns, mais um dia de entregas feito.</p>
+    <div class="kpis"><div><b>${d.okPk}</b><span>entregues</span></div><div><b>${d.badPk}</b><span>não entregues</span></div><div><b>${n}</b><span>paradas</span></div><div><b>${d.mins != null ? fmtDur(d.mins) : "—"}</b><span>tempo de rota</span></div></div>
+    ${pc.pairs >= 3 ? `<p class="meta">Ritmo: ${Math.abs(dm) < 3 ? "dentro do previsto" : dm > 0 ? dm + " min atrás do previsto" : -dm + " min adiantado"}.</p>` : ""}
+    ${d.badPk ? `<p class="meta">Os ${d.badPk} pacotes não entregues ficam no histórico e ganham o selo "Voltou" se aparecerem na próxima planilha.</p>` : ""}
+    <div class="acts" style="flex-direction:column"><button class="primary wide" data-act="congsummary">Ver resumo do dia</button><button class="wide" data-act="conghome">Ir para o início</button></div></div>`);
+  }
+
   /* ---------- ao abrir: retoma a última rota, se houver ---------- */
   (function boot() {
     const last = store.get("rota:last");
@@ -3124,10 +3294,12 @@
           last.name,
           true,
         );
+        if (S && !pending().length) showHome();
       } catch (e) {
         console.error(e);
         store.del("rota:last");
       }
     }
+    renderHome();
   })();
 })();

@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#1f6feb" />
+    <meta name="theme-color" content="#0a0e1a" />
     <title>Rota de Entregas</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icons/icon-192.png" />
@@ -15,18 +15,21 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <div class="wrap">
-      <h1>Rota de Entregas</h1>
-      <p class="sub">
-        Importe a planilha da rota (SPX) e o app agrupa as paradas e sugere a
-        melhor ordem.
-      </p>
+    <div class="wrap" id="home">
+      <div class="homehead">
+        <div class="logo">🧭</div>
+        <div>
+          <h1>ROTA DE ENTREGAS</h1>
+          <div class="sub">Organize a ordem das suas entregas.</div>
+        </div>
+      </div>
+      <div id="homeNow"></div>
       <div id="intro">
         <label class="drop" id="drop">
-          <b>Toque para escolher a planilha .xlsx</b>
+          <b>＋ Nova planilha</b>
           <span
-            >ou arraste o arquivo para cá. Tudo é processado no seu aparelho;
-            nada é enviado.</span
+            >Toque para escolher o arquivo .xlsx da rota (SPX). Tudo é
+            processado no seu aparelho; nada é enviado.</span
           >
           <input
             id="file"
@@ -35,14 +38,13 @@
             class="hidden"
           />
         </label>
-        <p class="hint">
-          Colunas esperadas: Destination Address, Bairro, SPX TN, Latitude e
-          Longitude.
-        </p>
         <button id="btnInstall" class="hidden" style="margin-top: 8px">
           Instalar no celular
         </button>
       </div>
+      <div id="homePend"></div>
+      <h2 class="homeh">HISTÓRICO</h2>
+      <div id="homeHist"></div>
       <p class="foot">
         Mapa ©
         <a
@@ -64,7 +66,8 @@
           <div class="tb-stat">
             <b id="tbEta">—</b><span>fim previsto</span>
           </div>
-          <button id="btnMenu" aria-label="Abrir menu">☰</button>
+          <button id="btnHome" aria-label="Início">⌂</button
+          ><button id="btnMenu" aria-label="Abrir menu">☰</button>
         </div>
         <div class="bar"><i id="prog"></i></div>
         <div id="netflag" class="netflag hidden">

@@ -56,7 +56,7 @@
     toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const APP_VERSION = "v21 · 04/12";
+  const APP_VERSION = "v23 · 05/12";
   const store = {
     get(k) {
       try {
@@ -925,20 +925,51 @@
       );
     });
   }
+  const DOT_ICON = () =>
+    L.divIcon({
+      className: "",
+      html: '<div class="me"></div>',
+      iconSize: [16, 16],
+      iconAnchor: [8, 8],
+    });
+  const CAR_ICON = () =>
+    L.divIcon({
+      className: "",
+      html: '<div class="car"><svg viewBox="0 0 40 40" width="40" height="40"><path d="M20 3 L34 35 L20 28 L6 35 Z" fill="#6d5efc" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg></div>',
+      iconSize: [40, 40],
+      iconAnchor: [20, 20],
+    });
+  function bearingDeg(a, b) {
+    const r = Math.PI / 180,
+      y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r),
+      x =
+        Math.cos(a.lat * r) * Math.sin(b.lat * r) -
+        Math.sin(a.lat * r) *
+          Math.cos(b.lat * r) *
+          Math.cos((b.lon - a.lon) * r);
+    return (Math.atan2(y, x) / r + 360) % 360;
+  }
   function updateMe() {
     if (!map || !S || !S.me) return;
+    const nav = !!NAV.on;
     if (!meMk)
       meMk = L.marker([S.me.lat, S.me.lon], {
-        icon: L.divIcon({
-          className: "",
-          html: '<div class="me"></div>',
-          iconSize: [16, 16],
-          iconAnchor: [8, 8],
-        }),
+        icon: nav ? CAR_ICON() : DOT_ICON(),
         interactive: false,
         zIndexOffset: 1500,
       }).addTo(map);
     else meMk.setLatLng([S.me.lat, S.me.lon]);
+    if (meMk._nav !== nav) {
+      meMk.setIcon(nav ? CAR_ICON() : DOT_ICON());
+    }
+    meMk._nav = nav;
+    if (nav) {
+      const el = meMk.getElement(),
+        car = el && el.querySelector(".car");
+      if (car)
+        car.style.transform =
+          "rotate(" + (NAV.hu ? 0 : Math.round(S.me.hd || 0)) + "deg)";
+    }
   }
   function startWatch() {
     if (watchId !== null || !navigator.geolocation) return;
@@ -946,11 +977,19 @@
       watchId = navigator.geolocation.watchPosition(
         (p) => {
           if (!S) return;
-          S.me = {
-            lat: p.coords.latitude,
-            lon: p.coords.longitude,
-            t: Date.now(),
-          };
+          const c = p.coords,
+            prev = S.me,
+            pos = { lat: c.latitude, lon: c.longitude };
+          let hd = prev ? prev.hd : undefined;
+          if (
+            c.heading != null &&
+            !isNaN(c.heading) &&
+            (c.speed == null || c.speed > 1.2)
+          )
+            hd = c.heading;
+          else if (prev && hav(prev, pos) * 1000 > 7)
+            hd = bearingDeg(prev, pos);
+          S.me = { lat: pos.lat, lon: pos.lon, t: Date.now(), hd, sp: c.speed };
           updateMe();
           if (NAV.on) navTick();
         },
@@ -1141,7 +1180,18 @@
 
   /* ---------- mapa ---------- */
   function initMap() {
-    map = L.map("map", { zoomControl: false, attributionControl: false });
+    map = L.map("map", {
+      zoomControl: false,
+      attributionControl: false,
+      rotate: true,
+      bearing: 0,
+      rotateControl: false,
+      touchRotate: false,
+      shiftKeyRotate: false,
+      pitchDrag: false,
+      touchPitch: false,
+    });
+    window.__rotaMap = map;
     map.on("dragstart", () => {
       if (NAV.on && NAV.follow) {
         NAV.follow = false;
@@ -1218,10 +1268,38 @@
       );
     });
   }
-  const pinIcon = (txt, cls, sz, cnt) =>
+  const COMM =
+    /\b(loja|lojas|mercado|mercadinho|supermercado|padaria|farm[aá]cia|ltda|eireli|comercial|com[eé]rcio|oficina|lanchonete|restaurante|sal[aã]o|cl[ií]nica|escrit[oó]rio|empresa|galp[aã]o|sala|box|distribuidora|auto ?pe[cç]as|a[cç]ougue|hotel|pousada|consult[oó]rio|ag[eê]ncia|posto|academia|barbearia|papelaria|boutique|confec[cç][aã]o|[oó]tica|dep[oó]sito|atacad[aã]o|atacado|pet ?shop|shopping|bar|ponto)\b/gi;
+  const LANDMARK =
+    /(perto|pr[oó]x|lado|frente|atr[aá]s|esquina|fundos|depois|antes|ao fundo|na rua|dentro d|sobrado|casa)/i;
+  function commAuto(id) {
+    const s = S.stops[id];
+    return (s.obs || []).some((seg) =>
+      String(seg)
+        .split(/[,;]/)
+        .some((part) => {
+          COMM.lastIndex = 0;
+          let m;
+          while ((m = COMM.exec(part))) {
+            if (
+              m[0].toLowerCase() === "ponto" &&
+              !/ponto comercial/i.test(part)
+            )
+              continue;
+            if (!LANDMARK.test(part.slice(0, m.index))) return true;
+          }
+          return false;
+        }),
+    );
+  }
+  const commKind = (id) => {
+    const c = S.stops[id].com;
+    return c === "y" ? "y" : c === "n" ? "" : commAuto(id) ? "auto" : "";
+  };
+  const pinIcon = (txt, cls, sz, cnt, com) =>
     L.divIcon({
       className: "",
-      html: `<div class="pin ${cls}">${txt}${cnt > 1 ? `<span class="cnt">${cnt}</span>` : ""}</div>`,
+      html: `<div class="pin ${cls}">${txt}${cnt > 1 ? `<span class="cnt">${cnt}</span>` : ""}${com ? `<span class="cm${com === "auto" ? " maybe" : ""}">C</span>` : ""}</div>`,
       iconSize: [sz, sz],
       iconAnchor: [sz / 2, sz / 2],
     });
@@ -1307,7 +1385,7 @@
               : "";
       const sz = id === cur ? 32 : 26;
       const m = L.marker([s.lat, s.lon], {
-        icon: pinIcon(idx + 1, cls, sz, s.n),
+        icon: pinIcon(idx + 1, cls, sz, s.n, commKind(id)),
         zIndexOffset: id === cur ? 1200 : 0,
       })
         .bindPopup(popupHtml(id, idx))
@@ -1363,6 +1441,11 @@
   }
   function badges(id) {
     let h = "";
+    {
+      const ck = commKind(id);
+      if (ck)
+        h += `<span class="badge com">${ck === "y" ? "Comércio" : "Possível comércio"}</span>`;
+    }
     if (!isFin(id)) {
       const pv = prevInfo(id);
       if (pv)
@@ -2335,6 +2418,16 @@
       if (!NAV.voice && window.speechSynthesis) speechSynthesis.cancel();
       else say("Voz ligada");
       renderNav();
+    } else if (a === "navhead") {
+      NAV.hu = !NAV.hu;
+      NAV.bear = null;
+      if (!NAV.hu && map)
+        try {
+          map.setBearing(0, { animate: false });
+        } catch (e) {}
+      updateMe();
+      renderNav();
+      if (S.me && NAV.follow) navCamera(null);
     } else if (a === "navfollow") {
       NAV.follow = true;
       if (S.me && map) map.setView([S.me.lat, S.me.lon], 17);
@@ -2762,6 +2855,8 @@
     off: 0,
     voice: true,
     follow: true,
+    hu: true,
+    bear: null,
     arrived: false,
     t: 0,
     spoken: {},
@@ -2913,6 +3008,11 @@
   }
   function navStop() {
     NAV.on = false;
+    NAV.bear = null;
+    try {
+      if (map) map.setBearing(0, { animate: false });
+    } catch (e) {}
+    if (meMk) (meMk.setIcon(DOT_ICON()), (meMk._nav = false));
     if (window.speechSynthesis)
       try {
         speechSynthesis.cancel();
@@ -2944,6 +3044,41 @@
     return best;
   }
   let navBusy = false;
+  const angDiff = (a, b) => ((b - a + 540) % 360) - 180;
+  function navCamera(dn) {
+    const me = S.me;
+    if (!map || !me) return;
+    let z = 17.5;
+    if (dn != null && dn < 130) z = 18.5;
+    else if (me.sp != null && me.sp > 13) z = 16.5;
+    let c = [me.lat, me.lon];
+    if (NAV.hu && me.hd != null) {
+      NAV.bear =
+        NAV.bear == null
+          ? me.hd
+          : (NAV.bear + angDiff(NAV.bear, me.hd) * 0.5 + 360) % 360;
+      try {
+        map.setBearing((360 - NAV.bear) % 360, {
+          animate: true,
+          duration: 0.8,
+        });
+      } catch (e) {} // o plugin gira no sentido horário: para a frente ficar em cima, usa-se o inverso do rumo
+      const mpp =
+          (156543.03 * Math.cos((me.lat * Math.PI) / 180)) / Math.pow(2, z),
+        d = map.getSize().y * 0.22 * mpp,
+        r = Math.PI / 180,
+        h = NAV.bear * r;
+      c = [
+        me.lat + (d * Math.cos(h)) / 111320,
+        me.lon + (d * Math.sin(h)) / (111320 * Math.cos(me.lat * r)),
+      ];
+    } else if (!NAV.hu) {
+      try {
+        if (map.getBearing() !== 0) map.setBearing(0, { animate: false });
+      } catch (e) {}
+    }
+    map.setView(c, z, { animate: true, duration: 0.9, easeLinearity: 1 });
+  }
   async function navTick() {
     if (!NAV.on || !S || !S.me || !NAV.steps.length) return;
     if (isFin(NAV.id)) {
@@ -3006,15 +3141,13 @@
         navBusy = false;
       }
     }
-    if (NAV.follow && map)
-      map.setView([me.lat, me.lon], Math.max(map.getZoom(), 17), {
-        animate: true,
-      });
+    if (NAV.follow && map) navCamera(dn);
     renderNav();
   }
   function renderNav() {
     const el = $("#navbar");
     if (!el) return;
+    $("#mapwrap").classList.toggle("navon", !!NAV.on);
     if (!NAV.on) {
       el.classList.add("hidden");
       el.innerHTML = "";
@@ -3043,7 +3176,7 @@
       sec = NAV.dur * left;
     el.innerHTML = `<div class="navmain"><div class="navic">${f.ic}</div><div><div class="navd">${fmtM(dn)}</div><div class="navtx">${esc(f.tx)}</div></div></div>
     <div class="navrow"><span class="meta">Falta ${fmtM(rem)} · ${fmtDur(sec / 60)} · chega ${hhmm(nowSec() + sec)}</span>
-    <button data-act="navvoice">${NAV.voice ? "🔊" : "🔇"}</button>${NAV.follow ? "" : '<button data-act="navfollow">Seguir</button>'}<button data-act="navstop">Encerrar</button></div>`;
+    <button data-act="navvoice">${NAV.voice ? "🔊" : "🔇"}</button><button data-act="navhead">${NAV.hu ? "🧭 Frente" : "🧭 Norte"}</button>${NAV.follow ? "" : '<button data-act="navfollow">Seguir</button>'}<button data-act="navstop">Encerrar</button></div>`;
   }
 
   /* ---------- editar / consertar endereço ---------- */
@@ -3074,6 +3207,8 @@
     <label class="fld">Rua e número<input id="edStreet" value="${esc(s.street)}"></label>
     <label class="fld">Bairro<input id="edBairro" value="${esc(s.bairro || "")}"></label>
     <label class="fld">Referência / complemento (ex.: casa roxa, portão azul)<textarea id="edObs" rows="3">${esc(s.obs.join(" | "))}</textarea></label>
+    <label class="fld">Tipo de local
+      <select id="edCom"><option value="">Automático${commAuto(id) ? " (parece comércio)" : " (parece residência)"}</option><option value="y"${s.com === "y" ? " selected" : ""}>Ponto comercial</option><option value="n"${s.com === "n" ? " selected" : ""}>Residência</option></select></label>
     <p class="hint">Vale também para os próximos dias, para este mesmo endereço.</p>
     <div class="acts"><button class="ok" data-act="edsave" data-id="${esc(id)}">Salvar</button><button data-act="dlgclose">Cancelar</button></div>`);
   }
@@ -3089,10 +3224,12 @@
       toast("A rua não pode ficar vazia.");
       return;
     }
+    const cm = $("#edCom").value;
     s.street = st;
     s.bairro = bb;
     s.obs = ob;
-    saveFix(id, { street: st, bairro: bb, obs: ob });
+    s.com = cm || undefined;
+    saveFix(id, { street: st, bairro: bb, obs: ob, com: cm || null });
     closeDlg();
     save();
     render();

@@ -1,6 +1,6 @@
 // Service worker do Rota: guarda o app para abrir sem internet.
 // Troque o número da VERSION a cada atualização de qualquer arquivo.
-const VERSION = "rota-v21";
+const VERSION = "rota-v23";
 const TILES = "rota-tiles";
 const SHELL = [
   "./",
@@ -13,6 +13,7 @@ const SHELL = [
   "vendor/fonts/inter-latin.woff2",
   "vendor/xlsx.full.min.js",
   "vendor/leaflet/leaflet.js",
+  "vendor/leaflet/leaflet-rotate.js",
   "vendor/leaflet/leaflet.css",
   "vendor/leaflet/images/layers.png",
   "vendor/leaflet/images/layers-2x.png",

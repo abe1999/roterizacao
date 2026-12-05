@@ -191,6 +191,23 @@
       </div>
     </div>
     <button id="btnNew" class="hidden" aria-hidden="true"></button>
+    <div id="load" class="hidden">
+      <div class="loadbox">
+        <div class="spin"></div>
+        <h2 id="loadTitle">Preparando sua rota</h2>
+        <ul id="loadSteps"></ul>
+        <div class="bar"><i id="loadBar" style="width: 0"></i></div>
+        <p class="meta">
+          Pode levar de 10 a 60 segundos, dependendo da internet.
+          <b>Não feche o app nem troque de tela</b> até terminar.
+        </p>
+        <p class="slow hidden" id="loadSlow">
+          Está demorando mais que o normal. O servidor de mapas pode estar
+          ocupado. Continue aguardando: se não responder, o app usa uma
+          estimativa mais simples e avisa.
+        </p>
+      </div>
+    </div>
     <div class="toast" id="toast"></div>
 
     <div id="dlg" class="hidden"><div class="dlgbox" id="dlgbox"></div></div>

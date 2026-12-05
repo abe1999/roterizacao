@@ -56,7 +56,7 @@
     toast.t = setTimeout(() => e.classList.remove("on", "act"), 7000);
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const APP_VERSION = "v23 · 05/12";
+  const APP_VERSION = "v24 · 05/12";
   const store = {
     get(k) {
       try {
@@ -440,7 +440,14 @@
     let last = null;
     for (let t = 0; t < 3; t++) {
       try {
-        const r = await fetch(url);
+        const ac = new AbortController(),
+          to = setTimeout(() => ac.abort(), 25000);
+        let r;
+        try {
+          r = await fetch(url, { signal: ac.signal });
+        } finally {
+          clearTimeout(to);
+        }
         if (r.status === 429 || r.status >= 500) {
           last = new Error("HTTP " + r.status);
           await sleep(2500);
@@ -751,9 +758,10 @@
     }
     const pts = S.ids.map((i) => S.stops[i]);
     try {
-      const m = await fullTable(pts, pts, (k, t) =>
-        toast(`Calculando ruas reais… ${k}/${t}`),
-      );
+      const m = await fullTable(pts, pts, (k, t) => {
+        if (LD.on) loadProg(k, t);
+        else toast(`Calculando ruas reais… ${k}/${t}`);
+      });
       for (let i = 0; i < pts.length; i++) {
         m.dur[i][i] = 0;
         m.dist[i][i] = 0;
@@ -1105,19 +1113,27 @@
     render(true);
     wake();
     startWatch();
+    const npk = ids.reduce((a, i) => a + parsed.stops[i].n, 0);
     work(async () => {
       if (!restored) {
-        toast("Buscando sua localização…");
+        loadOpen("Preparando sua rota", [
+          `Planilha lida: ${ids.length} paradas, ${npk} pacotes`,
+          "Buscando sua localização",
+          "Calculando as ruas",
+          "Escolhendo a melhor ordem",
+        ]);
+        loadStep(1, "", 10);
         const me = await getPosOnce(6000);
         if (me) {
           S.start = me;
           S.me = { lat: me.lat, lon: me.lon, t: Date.now() };
           updateMe();
         }
+        loadStep(2, "", 20);
       }
       await prepare();
       if (!restored) {
-        toast("Otimizando…");
+        loadStep(3, "", 90);
         await sleep(60);
         S.order = optimize("S", S.ids);
         save();
@@ -1157,6 +1173,65 @@
     for (const k of Object.keys(S.legs))
       if (k.startsWith("S>")) delete S.legs[k];
   }
+
+  /* ---------- tela de carregamento ---------- */
+  const LD = { on: false, steps: [], i: 0, t0: 0, timer: null, pct: 0 };
+  function loadDraw() {
+    $("#loadSteps").innerHTML = LD.steps
+      .map(
+        (x, i) =>
+          `<li class="${x.s}"><i>${x.s === "done" ? "✓" : x.s === "doing" ? "●" : "○"}</i><span>${esc(x.t)}${x.x ? ` <em>${esc(x.x)}</em>` : ""}</span></li>`,
+      )
+      .join("");
+    $("#loadBar").style.width = Math.round(LD.pct) + "%";
+  }
+  function loadOpen(title, steps) {
+    LD.on = true;
+    LD.steps = steps.map((t) => ({ t, s: "wait", x: "" }));
+    LD.i = -1;
+    LD.t0 = Date.now();
+    LD.pct = 3;
+    $("#loadTitle").textContent = title;
+    $("#loadSlow").classList.add("hidden");
+    $("#load").classList.remove("hidden");
+    clearInterval(LD.timer);
+    LD.timer = setInterval(() => {
+      if (Date.now() - LD.t0 > 70000) $("#loadSlow").classList.remove("hidden");
+    }, 2000);
+    loadDraw();
+  }
+  function loadStep(i, extra, pct) {
+    if (!LD.on) return;
+    LD.steps.forEach((x, k) => {
+      if (k < i) x.s = "done";
+      else if (k === i) {
+        x.s = "doing";
+        x.x = extra || "";
+      }
+    });
+    LD.i = i;
+    if (pct != null) LD.pct = pct;
+    loadDraw();
+  }
+  function loadProg(k, t) {
+    if (!LD.on) return;
+    const x = LD.steps[LD.i];
+    if (x) x.x = `${k} de ${t}`;
+    LD.pct = Math.max(LD.pct, 20 + (65 * k) / t);
+    loadDraw();
+  }
+  function loadClose() {
+    if (!LD.on) return;
+    LD.steps.forEach((x) => (x.s = "done"));
+    LD.pct = 100;
+    loadDraw();
+    clearInterval(LD.timer);
+    setTimeout(() => {
+      if (!LD.on) return;
+      LD.on = false;
+      $("#load").classList.add("hidden");
+    }, 350);
+  }
   async function work(fn, fit) {
     if (S.busy) {
       toast("Aguarde, ainda calculando…");
@@ -1169,6 +1244,7 @@
     } catch (e) {
       console.error(e);
     }
+    loadClose();
     S.busy = false;
     document.body.classList.remove("busy");
     S.fitInfo = null;
@@ -3291,9 +3367,15 @@
     S.snap = null;
     S.legs = {};
     store.del("rotaM:" + S.sig);
+    loadOpen("Recalculando a rota", [
+      "Posição corrigida",
+      "Calculando as ruas",
+      "Escolhendo a melhor ordem",
+    ]);
+    loadStep(1, "", 10);
     work(async () => {
       await prepare();
-      toast("Recalculando…");
+      loadStep(2, "", 90);
       await sleep(60);
       S.order = doneList().concat(optimize(curOrigin(), pending()));
       toast("Endereço corrigido. Vale também para os próximos dias.");

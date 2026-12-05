@@ -1787,3 +1787,105 @@ details summary {
 #mapwrap.navon #navbar {
   right: 8px;
 }
+
+/* carregamento */
+#load {
+  position: fixed;
+  inset: 0;
+  z-index: 7000;
+  background: rgba(5, 8, 16, 0.94);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  backdrop-filter: blur(4px);
+}
+#load.hidden {
+  display: none;
+}
+.loadbox {
+  width: 100%;
+  max-width: 400px;
+  text-align: center;
+}
+.loadbox h2 {
+  font-size: 20px;
+  letter-spacing: 0.04em;
+  margin: 14px 0 18px;
+  text-transform: uppercase;
+}
+.spin {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 5px solid #243049;
+  border-top-color: var(--brand2);
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#loadSteps {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  text-align: left;
+}
+#loadSteps li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 4px;
+  color: var(--mute);
+  font-size: 15px;
+}
+#loadSteps li i {
+  font-style: normal;
+  width: 18px;
+  text-align: center;
+  flex: none;
+}
+#loadSteps li.done {
+  color: var(--ink);
+}
+#loadSteps li.done i {
+  color: var(--ok);
+}
+#loadSteps li.doing {
+  color: var(--ink);
+  font-weight: 700;
+}
+#loadSteps li.doing i {
+  color: var(--brand2);
+}
+#loadSteps li em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--brand2);
+  margin-left: 4px;
+}
+#load .bar {
+  height: 8px;
+  margin: 4px 0 16px;
+}
+#load .bar i {
+  transition: width 0.4s ease;
+}
+#load .meta {
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+#load .slow {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--warnbg);
+  color: var(--warn);
+  font-size: 13px;
+}
+#load .slow.hidden {
+  display: none;
+}

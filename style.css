@@ -1889,3 +1889,78 @@ details summary {
 #load .slow.hidden {
   display: none;
 }
+
+/* navegação compacta: mais mapa */
+#navbar {
+  padding: 6px 10px;
+  border-radius: 12px;
+}
+.navic {
+  font-size: 30px;
+  width: 36px;
+}
+.navd {
+  font-size: 20px;
+}
+.navtx {
+  font-size: 14px;
+}
+.navrow {
+  margin-top: 4px;
+  gap: 4px;
+}
+.navrow .meta {
+  font-size: 12px;
+  flex: 1 1 100%;
+}
+.navrow button {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+body.navon #sheet {
+  max-height: 26vh;
+  padding-top: 12px;
+}
+body.navon #sheet .nowhead,
+body.navon #sheet .next,
+body.navon #sheet .mates,
+body.navon #sheet .flag,
+body.navon #sheet .sheetrow {
+  display: none;
+}
+body.navon #sheet .addr {
+  font-size: 16px;
+}
+body.navon #sheet .bigrow > * {
+  min-height: 44px;
+  font-size: 15px;
+}
+body.navon #sheet .bigrow {
+  margin-top: 6px;
+}
+body.navon #sheet .acts button,
+body.navon #sheet .acts .btn {
+  min-height: 34px;
+  font-size: 13px;
+}
+
+#navrec {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 1001;
+  background: var(--brand, #6d5efc);
+  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  min-height: 46px;
+  padding: 0 20px;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.55);
+}
+#navrec.hidden {
+  display: none;
+}
